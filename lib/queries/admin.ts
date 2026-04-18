@@ -20,6 +20,40 @@ type LiveLeaderboardRow = {
   flight_rank?: number | null
 }
 
+export type StablefordStandingsRow = {
+  tournament_id: string
+  user_id: string
+  tournament_name?: string | null
+  event_template?: string | null
+  best_rounds_count?: number | null
+  unlimited_rounds_allowed?: boolean | null
+  first_name?: string | null
+  last_name?: string | null
+  display_name?: string | null
+  submitted_rounds_count?: number | null
+  counting_rounds_count?: number | null
+  dropped_rounds_count?: number | null
+  stableford_points_total?: number | null
+  best_counting_round_total?: number | null
+  overall_rank?: number | null
+}
+
+export type StablefordHoleTallyRow = {
+  tournament_id: string
+  user_id: string
+  first_name?: string | null
+  last_name?: string | null
+  display_name?: string | null
+  overall_rank?: number | null
+  stableford_points_total?: number | null
+  standing_counting_rounds_count?: number | null
+  hole_number: number
+  all_rounds_count?: number | null
+  all_rounds_stroke_total?: number | null
+  counting_rounds_count?: number | null
+  counting_rounds_stroke_total?: number | null
+}
+
 type AvailablePlayerRow = {
   id: string
   first_name: string | null
@@ -49,8 +83,30 @@ export type TournamentDetailsFields = {
   public_notes?: string | null
 }
 
+export type TournamentStablefordFields = {
+  scoring_format?: string | null
+  stableford_mode?: string | null
+  stableford_modified_preset?: string | null
+  handicap_enabled?: boolean | null
+  hole_count?: number | null
+  unlimited_rounds_allowed?: boolean | null
+  best_rounds_count?: number | null
+  reveal_special_hole_tallies_after_event?: boolean | null
+}
+
+export type StablefordHoleTalliesVisibilityResult = {
+  is_visible: boolean
+  hidden_reason: string | null
+  hole_number: number
+  tallies: StablefordHoleTallyRow[]
+}
+
 // TODO(db-migration): add Tournament Details columns to public.tournaments:
 // course_name, format_label, rules, check_in_info, prizing_notes, sponsor_notes, public_notes.
+// TODO(db-migration): add Stableford scaffolding to public.tournaments and
+// public.tournament_special_hole_rules before relying on Stableford config in production.
+// TODO(db-migration): add stableford_modified_preset to public.tournaments before
+// relying on Modified Stableford preset selection in production.
 
 function errorMessage(error: unknown) {
   if (!error) return 'Unknown error.'
@@ -244,7 +300,15 @@ export async function getOwnedTournamentById(ownerUserId: string, tournamentId: 
       check_in_info,
       prizing_notes,
       sponsor_notes,
-      public_notes
+      public_notes,
+      scoring_format,
+      stableford_mode,
+      stableford_modified_preset,
+      handicap_enabled,
+      hole_count,
+      unlimited_rounds_allowed,
+      best_rounds_count,
+      reveal_special_hole_tallies_after_event
     `)
     .eq('owner_user_id', ownerUserId)
     .eq('id', tournamentId)
@@ -317,7 +381,7 @@ export async function getTournamentControlCenterData(ownerUserId: string, tourna
     { query: 'tournament basics', ok: true, message: `Tournament ${tournament.id} loaded` },
   ]
 
-  const [tournamentPlayersResult, availableDirectoryResult, teamsResult, pairingsResult, playGroupsResult] = await Promise.all([
+  const [tournamentPlayersResult, availableDirectoryResult, teamsResult, pairingsResult, playGroupsResult, stablefordRulesResult] = await Promise.all([
     safeArrayQuery(
       'roster',
       adminSupabase
@@ -379,6 +443,14 @@ export async function getTournamentControlCenterData(ownerUserId: string, tourna
         .order('tee_time', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: true }),
     ),
+    safeArrayQuery(
+      'stableford special hole rules',
+      adminSupabase
+        .from('tournament_special_hole_rules')
+        .select('id, tournament_id, hole_number, must_hole_out, track_stroke_tally, created_at, updated_at')
+        .eq('tournament_id', tournamentId)
+        .order('hole_number', { ascending: true }),
+    ),
   ])
 
   debug.push(
@@ -387,6 +459,7 @@ export async function getTournamentControlCenterData(ownerUserId: string, tourna
     teamsResult.debug,
     pairingsResult.debug,
     playGroupsResult.debug,
+    stablefordRulesResult.debug,
   )
 
   const tournamentPlayers = tournamentPlayersResult.data
@@ -395,6 +468,7 @@ export async function getTournamentControlCenterData(ownerUserId: string, tourna
   const teamsBase = teamsResult.data
   const pairings = pairingsResult.data
   const playGroupsBase = playGroupsResult.data
+  const stablefordSpecialHoleRules = stablefordRulesResult.data
 
   const teamIds = teamsBase.map((team: any) => team.id)
   const playGroupIds = playGroupsBase.map((group: any) => group.id)
@@ -521,6 +595,7 @@ export async function getTournamentControlCenterData(ownerUserId: string, tourna
     teams,
     pairings,
     playGroups,
+    stablefordSpecialHoleRules,
   }
 }
 
@@ -596,6 +671,88 @@ export async function getTournamentLiveLeaderboard(ownerUserId: string, tourname
 
   if (error) throw error
   return (data ?? []) as LiveLeaderboardRow[]
+}
+
+export async function getTournamentStablefordStandings(ownerUserId: string, tournamentId: string) {
+  const supabase = await createClient()
+  await getOwnedTournamentById(ownerUserId, tournamentId)
+
+  const { data, error } = await supabase
+    .from('v_tournament_stableford_standings')
+    .select(`
+      tournament_id,
+      user_id,
+      tournament_name,
+      event_template,
+      best_rounds_count,
+      unlimited_rounds_allowed,
+      first_name,
+      last_name,
+      display_name,
+      submitted_rounds_count,
+      counting_rounds_count,
+      dropped_rounds_count,
+      stableford_points_total,
+      best_counting_round_total,
+      overall_rank
+    `)
+    .eq('tournament_id', tournamentId)
+    .order('overall_rank', { ascending: true })
+
+  if (error) throw error
+  return (data ?? []) as StablefordStandingsRow[]
+}
+
+export async function getTournamentStablefordHoleTallies(
+  ownerUserId: string,
+  tournamentId: string,
+  holeNumber = 6,
+) : Promise<StablefordHoleTalliesVisibilityResult> {
+  const supabase = await createClient()
+  const tournament = await getOwnedTournamentById(ownerUserId, tournamentId)
+
+  const revealAfterEvent = tournament.reveal_special_hole_tallies_after_event === true
+  const today = new Date()
+  const eventEndDate = tournament.end_date ? new Date(`${tournament.end_date}T23:59:59.999Z`) : null
+  const eventComplete = eventEndDate ? today.getTime() > eventEndDate.getTime() : false
+
+  if (revealAfterEvent && !eventComplete) {
+    return {
+      is_visible: false,
+      hidden_reason: 'Special-hole tallies are hidden until the event window has ended.',
+      hole_number: holeNumber,
+      tallies: [],
+    }
+  }
+
+  const { data, error } = await supabase
+    .from('v_tournament_stableford_hole_tallies')
+    .select(`
+      tournament_id,
+      user_id,
+      first_name,
+      last_name,
+      display_name,
+      overall_rank,
+      stableford_points_total,
+      standing_counting_rounds_count,
+      hole_number,
+      all_rounds_count,
+      all_rounds_stroke_total,
+      counting_rounds_count,
+      counting_rounds_stroke_total
+    `)
+    .eq('tournament_id', tournamentId)
+    .eq('hole_number', holeNumber)
+    .order('overall_rank', { ascending: true })
+
+  if (error) throw error
+  return {
+    is_visible: true,
+    hidden_reason: null,
+    hole_number: holeNumber,
+    tallies: (data ?? []) as StablefordHoleTallyRow[],
+  }
 }
 
 export async function getOwnedRoundQueueByStatus(

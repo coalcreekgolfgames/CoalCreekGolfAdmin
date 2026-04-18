@@ -3,8 +3,11 @@
 import { useMemo, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react'
 import { createTournamentAction } from '@/app/tournaments/new/actions'
 
-type EventTemplate = 'standard_tournament' | 'mens_night' | 'ladies_night' | 'mixed_night' | 'league_night'
+type EventTemplate = 'standard_tournament' | 'mens_night' | 'ladies_night' | 'mixed_night' | 'league_night' | 'stableford_7_day'
 type FormatType = 'individual_stroke_play' | 'scramble' | 'ironman_team_scramble'
+type ScoringFormat = 'stroke_play' | 'stableford'
+type StablefordMode = 'standard' | 'net' | 'modified'
+type StablefordModifiedPreset = 'club_default'
 type Visibility = 'public' | 'private'
 type BirdieShareMode = 'single_share' | 'multiple_shares'
 type RoundAcceptanceRule = 'scorekeeper_final' | 'one_other_app_user_confirms' | 'majority_app_users' | 'admin_finalizes' | 'all_app_users_confirm' | 'cross_card_compare'
@@ -17,6 +20,7 @@ type StepKey = 'basics' | 'format' | 'start' | 'setup' | 'review'
 type TeamDraft = { id: string; name: string; startingHole: string }
 type PairingDraft = { id: string; name: string; teamAId: string; teamBId: string; startingHole: string }
 type BookingItem = { name: string; players: number; format: string }
+type SpecialHoleRuleDraft = { holeNumber: number; mustHoleOut: boolean; trackStrokeTally: boolean }
 
 type TemplateConfig = {
   label: string
@@ -33,6 +37,14 @@ type TemplateConfig = {
     birdiePotAmount: string
     format?: FormatType
     roundAcceptanceRule?: RoundAcceptanceRule
+    scoringFormat?: ScoringFormat
+    stablefordMode?: StablefordMode
+    stablefordModifiedPreset?: StablefordModifiedPreset
+    handicapEnabled?: boolean
+    holeCount?: string
+    unlimitedRoundsAllowed?: boolean
+    bestRoundsCount?: string
+    specialHoleRules?: SpecialHoleRuleDraft[]
   }
 }
 
@@ -54,6 +66,14 @@ type Answers = {
   birdiePotShareMode: BirdieShareMode
   birdiePotAmount: string
   recurring: boolean
+  scoringFormat: ScoringFormat
+  stablefordMode: StablefordMode
+  stablefordModifiedPreset: StablefordModifiedPreset
+  handicapEnabled: boolean
+  holeCount: string
+  unlimitedRoundsAllowed: boolean
+  bestRoundsCount: string
+  specialHoleRules: SpecialHoleRuleDraft[]
   teams: TeamDraft[]
   pairings: PairingDraft[]
 }
@@ -72,9 +92,13 @@ const TEMPLATES: Record<EventTemplate, TemplateConfig> = {
   ladies_night: { label: "Ladies' Night", badge: 'Template', description: 'Recurring evening shell with different defaults only.', defaults: { visibility: 'private', recurring: true, playerCount: '36', startMode: 'sequential', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'participants_only', birdiePotEnabled: true, birdiePotAmount: '5', format: 'individual_stroke_play' } },
   mixed_night: { label: 'Mixed Night', badge: 'Template', description: 'Prefills a mixed event that can still switch formats.', defaults: { visibility: 'private', recurring: true, playerCount: '32', startMode: 'shotgun_start', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'participants_only', birdiePotEnabled: false, birdiePotAmount: '5', format: 'scramble' } },
   league_night: { label: 'League Night', badge: 'Template', description: 'Foundation for recurring league scheduling and admin control.', defaults: { visibility: 'private', recurring: true, playerCount: '24', startMode: 'shotgun_start', liveScoringMode: 'round_end_only', leaderboardVisibility: 'participants_only', birdiePotEnabled: false, birdiePotAmount: '5', format: 'individual_stroke_play', roundAcceptanceRule: 'admin_finalizes' } },
+  stableford_7_day: { label: '7-Day Stableford', badge: 'Stableford', description: 'Scaffold for a week-long Stableford event with best-round tracking and a special hole rule.', defaults: { visibility: 'public', recurring: false, playerCount: '144', startMode: 'sequential', liveScoringMode: 'round_end_only', leaderboardVisibility: 'tournament_public', birdiePotEnabled: false, birdiePotAmount: '5', format: 'individual_stroke_play', roundAcceptanceRule: 'scorekeeper_final', scoringFormat: 'stableford', stablefordMode: 'standard', handicapEnabled: false, holeCount: '18', unlimitedRoundsAllowed: true, bestRoundsCount: '4', specialHoleRules: [{ holeNumber: 6, mustHoleOut: true, trackStrokeTally: true }] } },
 }
 
 const prettyFormat = (v: FormatType) => v === 'scramble' ? 'Scramble' : v === 'ironman_team_scramble' ? 'Ironman Team Scramble' : 'Individual Stroke Play'
+const prettyScoringFormat = (v: ScoringFormat) => v === 'stableford' ? 'Stableford' : 'Stroke Play'
+const prettyStablefordMode = (v: StablefordMode) => v === 'net' ? 'Net' : v === 'modified' ? 'Modified' : 'Standard'
+const prettyModifiedStablefordPreset = (v: StablefordModifiedPreset) => v === 'club_default' ? 'Default preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1' : v
 const prettyStartMode = (v: StartMode) => v === 'shotgun_start' ? 'Shotgun Start' : 'Sequential'
 const prettyLeaderboard = (v: LeaderboardVisibility) => v === 'tournament_public' ? 'Tournament Public' : v === 'admin_only' ? 'Admin Only' : 'Participants Only'
 const prettyAcceptance = (v: RoundAcceptanceRule) => ({ scorekeeper_final: 'Scorekeeper Final', one_other_app_user_confirms: 'One Other App User Confirms', majority_app_users: 'Majority of App Users', admin_finalizes: 'Admin Finalizes', all_app_users_confirm: 'All App Users Confirm', cross_card_compare: 'Cross-Card Compare' }[v])
@@ -85,6 +109,10 @@ const createTeam = (name: string, hole = '1'): TeamDraft => ({ id: createId('tea
 const createPairing = (teamAId = '', teamBId = '', hole = '1'): PairingDraft => ({ id: createId('pairing'), name: '', teamAId, teamBId, startingHole: hole })
 const defaultAcceptance = (f: FormatType): RoundAcceptanceRule => f === 'ironman_team_scramble' ? 'cross_card_compare' : 'scorekeeper_final'
 const DEFAULT_TOURNAMENT_COURSE = 'Coal Creek Golf Resort'
+
+function defaultSpecialHoleRules() {
+  return [] as SpecialHoleRuleDraft[]
+}
 
 function formatDateString(date: Date) {
   const y = date.getFullYear()
@@ -134,6 +162,14 @@ function applyTemplateDefaults(current: Answers, template: EventTemplate): Answe
     birdiePotEnabled: config.defaults.birdiePotEnabled,
     birdiePotAmount: config.defaults.birdiePotAmount,
     roundAcceptanceRule: config.defaults.roundAcceptanceRule ?? defaultAcceptance(format),
+    scoringFormat: config.defaults.scoringFormat ?? 'stroke_play',
+    stablefordMode: config.defaults.stablefordMode ?? 'standard',
+    stablefordModifiedPreset: config.defaults.stablefordModifiedPreset ?? 'club_default',
+    handicapEnabled: config.defaults.handicapEnabled ?? false,
+    holeCount: config.defaults.holeCount ?? '18',
+    unlimitedRoundsAllowed: config.defaults.unlimitedRoundsAllowed ?? false,
+    bestRoundsCount: config.defaults.bestRoundsCount ?? '',
+    specialHoleRules: config.defaults.specialHoleRules ?? defaultSpecialHoleRules(),
     teams: setup.teams,
     pairings: setup.pairings,
   }
@@ -158,6 +194,14 @@ function initialAnswers() {
     birdiePotShareMode: 'single_share',
     birdiePotAmount: '5',
     recurring: false,
+    scoringFormat: 'stroke_play',
+    stablefordMode: 'standard',
+    stablefordModifiedPreset: 'club_default',
+    handicapEnabled: false,
+    holeCount: '18',
+    unlimitedRoundsAllowed: false,
+    bestRoundsCount: '',
+    specialHoleRules: defaultSpecialHoleRules(),
     teams: [],
     pairings: [],
   }, 'standard_tournament')
@@ -205,6 +249,8 @@ export function TournamentForm() {
   const summary = [
     ['Template', TEMPLATES[answers.template].label],
     ['Format', prettyFormat(answers.format)],
+    ['Scoring', prettyScoringFormat(answers.scoringFormat)],
+    ...(answers.scoringFormat === 'stableford' ? [['Stableford Mode', prettyStablefordMode(answers.stablefordMode)]] as const : []),
     ['Start Mode', prettyStartMode(answers.startMode)],
     ['Players', answers.playerCount || '—'],
     ['Visibility', answers.visibility === 'public' ? 'Public' : 'Private'],
@@ -216,6 +262,21 @@ export function TournamentForm() {
   const setPatch = (patch: Partial<Answers>) => setAnswers((current) => ({ ...current, ...patch }))
   const applyTemplate = (template: EventTemplate) => setAnswers((current) => applyTemplateDefaults(current, template))
   const chooseFormat = (format: FormatType) => setAnswers((current) => ({ ...current, format, roundAcceptanceRule: defaultAcceptance(format), ...normalizeSetup(format, current.teams, current.pairings) }))
+  const setSpecialHoleRule = (holeNumber: number, patch: Partial<SpecialHoleRuleDraft>) => {
+    setAnswers((current) => {
+      const existing = current.specialHoleRules.find((rule) => rule.holeNumber === holeNumber) ?? {
+        holeNumber,
+        mustHoleOut: false,
+        trackStrokeTally: false,
+      }
+      const nextRule = { ...existing, ...patch }
+      const remaining = current.specialHoleRules.filter((rule) => rule.holeNumber !== holeNumber)
+      if (!nextRule.mustHoleOut && !nextRule.trackStrokeTally) {
+        return { ...current, specialHoleRules: remaining }
+      }
+      return { ...current, specialHoleRules: [...remaining, nextRule].sort((a, b) => a.holeNumber - b.holeNumber) }
+    })
+  }
   const addTeam = () => setAnswers((current) => ({ ...current, teams: [...current.teams, createTeam(`Team ${current.teams.length + 1}`, current.startMode === 'shotgun_start' ? String((current.teams.length % 18) + 1) : '1')] }))
   const updateTeam = (id: string, patch: Partial<TeamDraft>) => setAnswers((current) => ({ ...current, teams: current.teams.map((team) => team.id === id ? { ...team, ...patch } : team) }))
   const removeTeam = (id: string) => setAnswers((current) => ({ ...current, teams: current.teams.filter((team) => team.id !== id), pairings: current.pairings.filter((pairing) => pairing.teamAId !== id && pairing.teamBId !== id) }))
@@ -253,6 +314,12 @@ export function TournamentForm() {
       <input type="hidden" name="max_active_players" value={answers.playerCount} />
       <input type="hidden" name="visibility" value={answers.visibility} />
       <input type="hidden" name="round_acceptance_rule" value={answers.roundAcceptanceRule} />
+      <input type="hidden" name="scoring_format" value={answers.scoringFormat} />
+      <input type="hidden" name="stableford_mode" value={answers.stablefordMode} />
+      <input type="hidden" name="stableford_modified_preset" value={answers.stablefordModifiedPreset} />
+      <input type="hidden" name="hole_count" value={answers.holeCount} />
+      <input type="hidden" name="best_rounds_count" value={answers.bestRoundsCount} />
+      <input type="hidden" name="special_hole_rules" value={JSON.stringify(answers.specialHoleRules)} />
       <input type="hidden" name="live_scoring_mode" value={answers.liveScoringMode} />
       <input type="hidden" name="leaderboard_visibility" value={answers.leaderboardVisibility} />
       <input type="hidden" name="birdie_pot_share_mode" value={answers.birdiePotShareMode} />
@@ -265,6 +332,8 @@ export function TournamentForm() {
       <input type="hidden" name="builder_pairings" value={JSON.stringify(answers.pairings)} />
       <input type="checkbox" name="birdie_pot_enabled" checked={answers.birdiePotEnabled} readOnly className="hidden" />
       <input type="checkbox" name="is_recurring" checked={answers.recurring} readOnly className="hidden" />
+      <input type="checkbox" name="handicap_enabled" checked={answers.handicapEnabled} readOnly className="hidden" />
+      <input type="checkbox" name="unlimited_rounds_allowed" checked={answers.unlimitedRoundsAllowed} readOnly className="hidden" />
       <input type="checkbox" name="invite_code_active" checked readOnly className="hidden" />
       <input type="checkbox" name="allow_direct_add" checked readOnly className="hidden" />
 
@@ -330,6 +399,90 @@ export function TournamentForm() {
                 <Card title="Leaderboard Visibility" description={prettyLeaderboard(answers.leaderboardVisibility)}><div className="mt-4 flex flex-wrap gap-2">{(['participants_only', 'tournament_public', 'admin_only'] as LeaderboardVisibility[]).map((value) => <button key={value} type="button" onClick={() => setPatch({ leaderboardVisibility: value })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.leaderboardVisibility === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>{prettyLeaderboard(value)}</button>)}</div></Card>
                 <Card title="Birdie Pot" description={answers.birdiePotEnabled ? `Enabled at $${answers.birdiePotAmount}` : 'Disabled'}><div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => setPatch({ birdiePotEnabled: false })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${!answers.birdiePotEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Off</button><button type="button" onClick={() => setPatch({ birdiePotEnabled: true })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.birdiePotEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>On</button>{answers.birdiePotEnabled ? <input type="number" min="1" value={answers.birdiePotAmount} onChange={(e) => setPatch({ birdiePotAmount: e.target.value })} className="min-h-10 w-24 rounded-xl border border-[#D7D0C2] bg-white px-3 text-[#18341D]" /> : null}</div></Card>
               </div>
+              <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
+                <div className="text-lg font-black text-[#18341D]">Scoring Format</div>
+                <div className="mt-2 text-sm leading-6 text-[#666B63]">Stableford is modeled separately from team format so the event can still use the individual tournament flow.</div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {(['stroke_play', 'stableford'] as ScoringFormat[]).map((value) => (
+                    <button key={value} type="button" onClick={() => setPatch({ scoringFormat: value })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.scoringFormat === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>{prettyScoringFormat(value)}</button>
+                  ))}
+                </div>
+                {answers.scoringFormat === 'stableford' ? (
+                  <div className="mt-5 grid gap-4 md:grid-cols-2">
+                    <div>
+                      <label className="text-sm font-bold text-[#18341D]">Stableford Mode</label>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(['standard', 'net', 'modified'] as StablefordMode[]).map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => setPatch({
+                              stablefordMode: value,
+                              handicapEnabled: value === 'net' ? true : answers.handicapEnabled,
+                              stablefordModifiedPreset: value === 'modified' ? 'club_default' : answers.stablefordModifiedPreset,
+                            })}
+                            className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.stablefordMode === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}
+                          >
+                            {value === 'standard' ? 'Standard Stableford' : value === 'net' ? 'Net Stableford' : 'Modified Stableford'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-sm font-bold text-[#18341D]">Hole Count</label>
+                      <select value={answers.holeCount} onChange={(e) => setPatch({ holeCount: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">
+                        <option value="9">9 holes</option>
+                        <option value="18">18 holes</option>
+                      </select>
+                    </div>
+                    <Card title="Handicap" description={answers.handicapEnabled ? 'Handicap support scaffolded on.' : 'Handicap support scaffolded off.'}>
+                      <div className="mt-4 flex gap-2">
+                        <button type="button" onClick={() => setPatch({ handicapEnabled: false })} disabled={answers.stablefordMode === 'net'} className={`rounded-xl px-3 py-2 text-sm font-semibold ${!answers.handicapEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'} ${answers.stablefordMode === 'net' ? 'cursor-not-allowed opacity-50' : ''}`}>Off</button>
+                        <button type="button" onClick={() => setPatch({ handicapEnabled: true })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.handicapEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>On</button>
+                      </div>
+                      {answers.stablefordMode === 'net' ? <div className="mt-3 text-xs font-semibold uppercase tracking-[0.12em] text-[#8A651F]">Net Stableford requires handicap support, so this stays on.</div> : null}
+                    </Card>
+                    {answers.stablefordMode === 'modified' ? (
+                      <div className="md:col-span-2 rounded-2xl border border-[#D7D0C2] bg-[#FFF8EA] p-4">
+                        <div className="text-sm font-black text-[#18341D]">Modified Stableford</div>
+                        <div className="mt-2 text-sm leading-6 text-[#5F655C]">
+                          {prettyModifiedStablefordPreset(answers.stablefordModifiedPreset)}
+                        </div>
+                      </div>
+                    ) : null}
+                    <Card title="Round Limits" description={answers.unlimitedRoundsAllowed ? 'Unlimited rounds allowed.' : 'Single-round event scaffold.'}>
+                      <div className="mt-4 flex gap-2">
+                        <button type="button" onClick={() => setPatch({ unlimitedRoundsAllowed: false })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${!answers.unlimitedRoundsAllowed ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Single</button>
+                        <button type="button" onClick={() => setPatch({ unlimitedRoundsAllowed: true })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.unlimitedRoundsAllowed ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Unlimited</button>
+                      </div>
+                    </Card>
+                    <div className="md:col-span-2">
+                      <label className="text-sm font-bold text-[#18341D]">Best Rounds Count</label>
+                      <input type="number" min="1" value={answers.bestRoundsCount} onChange={(e) => setPatch({ bestRoundsCount: e.target.value })} placeholder="Leave blank for no best-round cap yet" className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+              {answers.scoringFormat === 'stableford' ? (
+                <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
+                  <div className="text-lg font-black text-[#18341D]">Special Hole Rules</div>
+                  <div className="mt-2 text-sm leading-6 text-[#666B63]">Scaffold hole-specific behavior now so the player app and leaderboard logic can hook into it later.</div>
+                  <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    {HOLES.map((hole) => {
+                      const rule = answers.specialHoleRules.find((entry) => entry.holeNumber === Number(hole)) ?? { holeNumber: Number(hole), mustHoleOut: false, trackStrokeTally: false }
+                      return (
+                        <div key={hole} className="rounded-2xl border border-[#E7DFD1] bg-[#FFFDF8] p-4">
+                          <div className="text-sm font-black text-[#18341D]">Hole {hole}</div>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <button type="button" onClick={() => setSpecialHoleRule(Number(hole), { mustHoleOut: !rule.mustHoleOut })} className={`rounded-xl px-3 py-2 text-xs font-semibold ${rule.mustHoleOut ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Must Hole Out</button>
+                            <button type="button" onClick={() => setSpecialHoleRule(Number(hole), { trackStrokeTally: !rule.trackStrokeTally })} className={`rounded-xl px-3 py-2 text-xs font-semibold ${rule.trackStrokeTally ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Track Stroke Tally</button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

@@ -9,6 +9,28 @@ function clean(value: FormDataEntryValue | null) {
   return String(value ?? '').trim()
 }
 
+function cleanBoolean(formData: FormData, key: string) {
+  return formData.get(key) === 'on'
+}
+
+function parseJson<T>(value: string, fallback: T): T {
+  if (!value) return fallback
+  try {
+    return JSON.parse(value) as T
+  } catch {
+    return fallback
+  }
+}
+
+function normalizePositiveInteger(value: string, fieldLabel: string) {
+  if (!value) return null
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${fieldLabel} must be a whole number greater than 0.`)
+  }
+  return parsed
+}
+
 function normalizeHole(value: string) {
   if (!value) return null
   const parsed = Number(value)
@@ -376,6 +398,125 @@ export async function updateTournamentDetailsAction(formData: FormData) {
   }
 
   redirectToTournamentResult(tournamentId, view, 'notice', 'Tournament details saved.')
+}
+
+// TODO(db-migration): add Stableford scaffolding columns to public.tournaments and
+// the public.tournament_special_hole_rules table before relying on this action in production.
+export async function updateTournamentScoringAction(formData: FormData) {
+  const tournamentId = clean(formData.get('tournament_id'))
+  const view = getReturnView(formData, 'scoring')
+
+  try {
+    const { user } = await requireAdminUser()
+    const scoringFormat = clean(formData.get('scoring_format')) || 'stroke_play'
+    const stablefordMode = clean(formData.get('stableford_mode')) || 'standard'
+    const stablefordModifiedPreset = clean(formData.get('stableford_modified_preset')) || 'club_default'
+    const handicapEnabled = cleanBoolean(formData, 'handicap_enabled')
+    const holeCountRaw = clean(formData.get('hole_count')) || '18'
+    const unlimitedRoundsAllowed = cleanBoolean(formData, 'unlimited_rounds_allowed')
+    const bestRoundsCount = normalizePositiveInteger(clean(formData.get('best_rounds_count')), 'Best rounds count')
+    const specialHoleRules = parseJson<Array<{
+      holeNumber: number
+      mustHoleOut?: boolean
+      trackStrokeTally?: boolean
+    }>>(clean(formData.get('special_hole_rules')), [])
+
+    if (!tournamentId) {
+      throw new Error('Tournament id is required.')
+    }
+
+    if (!['stroke_play', 'stableford'].includes(scoringFormat)) {
+      throw new Error('Invalid scoring format.')
+    }
+
+    if (!['standard', 'net', 'modified'].includes(stablefordMode)) {
+      throw new Error('Invalid Stableford mode.')
+    }
+
+    if (!['club_default'].includes(stablefordModifiedPreset)) {
+      throw new Error('Invalid Modified Stableford preset.')
+    }
+
+    const holeCount = normalizePositiveInteger(holeCountRaw, 'Hole count')
+    if (holeCount === null || holeCount > 18) {
+      throw new Error('Hole count must be between 1 and 18.')
+    }
+
+    const checkboxRules = Array.from({ length: 18 }, (_, index) => index + 1)
+      .map((holeNumber) => ({
+        holeNumber,
+        mustHoleOut: cleanBoolean(formData, `must_hole_out_${holeNumber}`),
+        trackStrokeTally: cleanBoolean(formData, `track_stroke_tally_${holeNumber}`),
+      }))
+      .filter((rule) => rule.mustHoleOut || rule.trackStrokeTally)
+
+    const normalizedSpecialHoleRules = (checkboxRules.length > 0 ? checkboxRules : specialHoleRules)
+      .map((rule) => ({
+        hole_number: Number(rule.holeNumber),
+        must_hole_out: !!rule.mustHoleOut,
+        track_stroke_tally: !!rule.trackStrokeTally,
+      }))
+      .filter((rule) => rule.must_hole_out || rule.track_stroke_tally)
+
+    if (normalizedSpecialHoleRules.some((rule) => !Number.isInteger(rule.hole_number) || rule.hole_number < 1 || rule.hole_number > 18)) {
+      throw new Error('Special hole rules must target holes between 1 and 18.')
+    }
+
+    const uniqueHoleNumbers = new Set(normalizedSpecialHoleRules.map((rule) => rule.hole_number))
+    if (uniqueHoleNumbers.size !== normalizedSpecialHoleRules.length) {
+      throw new Error('Only one special rule entry is allowed per hole.')
+    }
+
+    const tournament = await verifyOwnedTournament(tournamentId, user.id)
+    const adminSupabase = createAdminClient()
+    const revealSpecialHoleTalliesAfterEvent = tournament.event_template === 'stableford_7_day'
+
+    const { error: tournamentError } = await adminSupabase
+      .from('tournaments')
+      .update({
+        scoring_format: scoringFormat,
+        stableford_mode: stablefordMode,
+        stableford_modified_preset:
+          scoringFormat === 'stableford' && stablefordMode === 'modified'
+            ? stablefordModifiedPreset
+            : null,
+        handicap_enabled: scoringFormat === 'stableford' && stablefordMode === 'net' ? true : handicapEnabled,
+        hole_count: holeCount,
+        unlimited_rounds_allowed: unlimitedRoundsAllowed,
+        best_rounds_count: bestRoundsCount,
+        reveal_special_hole_tallies_after_event: revealSpecialHoleTalliesAfterEvent,
+      })
+      .eq('id', tournament.id)
+
+    if (tournamentError) throw new Error(tournamentError.message)
+
+    const { error: deleteRulesError } = await adminSupabase
+      .from('tournament_special_hole_rules')
+      .delete()
+      .eq('tournament_id', tournament.id)
+
+    if (deleteRulesError) throw new Error(deleteRulesError.message)
+
+    if (normalizedSpecialHoleRules.length > 0) {
+      const { error: insertRulesError } = await adminSupabase
+        .from('tournament_special_hole_rules')
+        .insert(
+          normalizedSpecialHoleRules.map((rule) => ({
+            tournament_id: tournament.id,
+            ...rule,
+          })),
+        )
+
+      if (insertRulesError) throw new Error(insertRulesError.message)
+    }
+
+    await revalidateTournamentAdminPaths(tournament.id)
+  } catch (error) {
+    if (tournamentId) redirectToTournamentResult(tournamentId, view, 'error', getErrorMessage(error))
+    throw error
+  }
+
+  redirectToTournamentResult(tournamentId, view, 'notice', 'Tournament scoring setup saved.')
 }
 
 export async function saveTournamentTeamAction(formData: FormData) {

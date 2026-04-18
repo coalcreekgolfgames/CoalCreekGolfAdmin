@@ -22,6 +22,7 @@ import {
   saveTournamentTeamAction,
   updateTournamentBasicsAction,
   updateTournamentDetailsAction,
+  updateTournamentScoringAction,
 } from '@/app/tournaments/[id]/actions'
 import {
   addPlayerToTournamentAction,
@@ -57,6 +58,21 @@ function fmtFormat(value: string) {
   return 'Individual Stroke Play'
 }
 
+function fmtScoringFormat(value: string | null | undefined) {
+  return value === 'stableford' ? 'Stableford' : 'Stroke Play'
+}
+
+function fmtStablefordMode(value: string | null | undefined) {
+  if (value === 'net') return 'Net'
+  if (value === 'modified') return 'Modified'
+  return 'Standard'
+}
+
+function fmtModifiedStablefordPreset(value: string | null | undefined) {
+  if (value === 'club_default') return 'Default preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1'
+  return 'No preset selected'
+}
+
 function fmtTemplate(value: string) {
   const map: Record<string, string> = {
     standard_tournament: 'Standard Tournament',
@@ -64,6 +80,7 @@ function fmtTemplate(value: string) {
     ladies_night: "Ladies' Night",
     mixed_night: 'Mixed Night',
     league_night: 'League Night',
+    stableford_7_day: '7-Day Stableford',
   }
   return map[value] ?? value
 }
@@ -385,6 +402,7 @@ function Overview({ tournament, view }: { tournament: any; view: string }) {
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Date</div><div className="mt-2 text-lg font-black text-[#18341D]">{fmtRange(tournament.start_date, tournament.end_date)}</div></div>
         <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Format</div><div className="mt-2 text-lg font-black text-[#18341D]">{fmtFormat(tournament.format_type)}</div></div>
+        <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Scoring</div><div className="mt-2 text-lg font-black text-[#18341D]">{fmtScoringFormat(tournament.scoring_format)}</div></div>
         <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Status</div><div className="mt-2 text-lg font-black text-[#18341D]">{tournament.status}</div></div>
         <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Event Template</div><div className="mt-2 text-lg font-black text-[#18341D]">{fmtTemplate(tournament.event_template)}</div></div>
         <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Start Mode</div><div className="mt-2 text-lg font-black text-[#18341D]">{fmtStartMode(tournament.start_mode)}</div></div>
@@ -405,12 +423,130 @@ function Basics({ tournament, view }: { tournament: any; view: string }) {
           <select name="status" defaultValue={tournament.status} className="min-h-12 rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="draft">Draft</option><option value="active">Active</option><option value="closed">Closed</option></select>
           <input type="date" name="start_date" defaultValue={tournament.start_date} className="min-h-12 rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" />
           <input type="date" name="end_date" defaultValue={tournament.end_date} className="min-h-12 rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" />
-          <select name="event_template" defaultValue={tournament.event_template} className="min-h-12 rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="standard_tournament">Standard Tournament</option><option value="mens_night">Men&apos;s Night</option><option value="ladies_night">Ladies&apos; Night</option><option value="mixed_night">Mixed Night</option><option value="league_night">League Night</option></select>
+          <select name="event_template" defaultValue={tournament.event_template} className="min-h-12 rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="standard_tournament">Standard Tournament</option><option value="mens_night">Men&apos;s Night</option><option value="ladies_night">Ladies&apos; Night</option><option value="mixed_night">Mixed Night</option><option value="league_night">League Night</option><option value="stableford_7_day">7-Day Stableford</option></select>
           <select name="start_mode" defaultValue={tournament.start_mode} className="min-h-12 rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="sequential">Sequential</option><option value="shotgun_start">Shotgun Start</option></select>
         </div>
         <div><AdminButton type="submit">Save Basics</AdminButton></div>
       </form>
     </AdminCard>
+  )
+}
+
+function ScoringSetup({ tournament, view, stablefordSpecialHoleRules }: { tournament: any; view: string; stablefordSpecialHoleRules: any[] }) {
+  const specialHoleRules = stablefordSpecialHoleRules ?? []
+  const specialRuleByHole = new Map(specialHoleRules.map((rule: any) => [Number(rule.hole_number), rule]))
+
+  return (
+    <div className="grid gap-5">
+      <AdminCard>
+        <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Scoring Setup</div>
+        <div className="mt-2 text-sm leading-6 text-[#5F655C]">
+          Stableford v1 scaffolding only. This stores event-level scoring settings and special-hole flags without changing player scoring screens or leaderboard math yet.
+        </div>
+        <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Scoring Format</div><div className="mt-2 text-lg font-black text-[#18341D]">{fmtScoringFormat(tournament.scoring_format)}</div></div>
+          <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Stableford Mode</div><div className="mt-2 text-lg font-black text-[#18341D]">{fmtStablefordMode(tournament.stableford_mode)}</div></div>
+          <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Modified Preset</div><div className="mt-2 text-sm font-black text-[#18341D]">{tournament.stableford_mode === 'modified' ? fmtModifiedStablefordPreset(tournament.stableford_modified_preset) : 'Not used'}</div></div>
+          <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Handicap</div><div className="mt-2 text-lg font-black text-[#18341D]">{tournament.handicap_enabled ? 'Enabled' : 'Disabled'}</div></div>
+          <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Hole Count</div><div className="mt-2 text-lg font-black text-[#18341D]">{tournament.hole_count ?? 18}</div></div>
+          <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Rounds</div><div className="mt-2 text-lg font-black text-[#18341D]">{tournament.unlimited_rounds_allowed ? 'Unlimited' : 'Single / limited'}</div></div>
+          <div className="rounded-2xl bg-white p-4"><div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Best Rounds Count</div><div className="mt-2 text-lg font-black text-[#18341D]">{tournament.best_rounds_count ?? 'Not set'}</div></div>
+        </div>
+      </AdminCard>
+
+      <AdminCard>
+        <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Edit Scoring Setup</div>
+        <form action={updateTournamentScoringAction} className="mt-5 grid gap-4">
+          <input type="hidden" name="tournament_id" value={tournament.id} />
+          <ReturnViewInput view={view} />
+          <div className="grid gap-4 md:grid-cols-2">
+            <div>
+              <label className="text-sm font-bold text-[#18341D]">Scoring Format</label>
+              <select name="scoring_format" defaultValue={tournament.scoring_format ?? 'stroke_play'} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">
+                <option value="stroke_play">Stroke Play</option>
+                <option value="stableford">Stableford</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-sm font-bold text-[#18341D]">Stableford Mode</label>
+              <select name="stableford_mode" defaultValue={tournament.stableford_mode ?? 'standard'} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">
+                <option value="standard">Standard Stableford</option>
+                <option value="net">Net Stableford</option>
+                <option value="modified">Modified Stableford</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-sm font-bold text-[#18341D]">Modified Stableford Preset</label>
+              <select name="stableford_modified_preset" defaultValue={tournament.stableford_modified_preset ?? 'club_default'} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">
+                <option value="club_default">Default preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-sm font-bold text-[#18341D]">Hole Count</label>
+              <select name="hole_count" defaultValue={String(tournament.hole_count ?? 18)} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">
+                <option value="9">9 holes</option>
+                <option value="18">18 holes</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-sm font-bold text-[#18341D]">Best Rounds Count</label>
+              <input name="best_rounds_count" defaultValue={tournament.best_rounds_count ?? ''} type="number" min="1" placeholder="Optional" className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" />
+            </div>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <label className="flex items-center gap-3 rounded-2xl border border-[#D7D0C2] bg-white px-4 py-3 text-sm font-semibold text-[#18341D]">
+              <input name="handicap_enabled" type="checkbox" defaultChecked={!!tournament.handicap_enabled || tournament.stableford_mode === 'net'} className="h-4 w-4 rounded border-[#B9B1A3]" />
+              Handicap enabled
+            </label>
+            <label className="flex items-center gap-3 rounded-2xl border border-[#D7D0C2] bg-white px-4 py-3 text-sm font-semibold text-[#18341D]">
+              <input name="unlimited_rounds_allowed" type="checkbox" defaultChecked={!!tournament.unlimited_rounds_allowed} className="h-4 w-4 rounded border-[#B9B1A3]" />
+              Unlimited rounds allowed
+            </label>
+          </div>
+          <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8A651F]">
+            Net Stableford implies handicap support. If Net is selected, the save action keeps handicap enabled automatically.
+          </div>
+          <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8A651F]">
+            Modified Stableford preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1.
+          </div>
+          <div>
+            <div className="text-sm font-bold text-[#18341D]">Special Hole Rules</div>
+            <div className="mt-2 text-sm leading-6 text-[#5F655C]">This is the saved baseline shape for hole-specific Stableford/event rules. Hole-level scoring behavior is not implemented yet.</div>
+            <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {HOLES.map((hole) => {
+                const rule = specialRuleByHole.get(hole)
+                return (
+                  <div key={hole} className="rounded-2xl border border-[#E7DFD1] bg-white p-4">
+                    <div className="text-sm font-black text-[#18341D]">Hole {hole}</div>
+                    <div className="mt-3 space-y-2 text-sm text-[#5F655C]">
+                      <label className="flex items-center gap-2">
+                        <input
+                          name={`must_hole_out_${hole}`}
+                          type="checkbox"
+                          defaultChecked={!!rule?.must_hole_out}
+                          className="h-4 w-4 rounded border-[#B9B1A3]"
+                        />
+                        Must hole out
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          name={`track_stroke_tally_${hole}`}
+                          type="checkbox"
+                          defaultChecked={!!rule?.track_stroke_tally}
+                          className="h-4 w-4 rounded border-[#B9B1A3]"
+                        />
+                        Track stroke tally
+                      </label>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          <div><AdminButton type="submit">Save Scoring Setup</AdminButton></div>
+        </form>
+      </AdminCard>
+    </div>
   )
 }
 
@@ -1219,6 +1355,7 @@ export function TournamentAdminControlCenter({ data, view, rosterTab = 'assigned
   const teams = data.teams ?? []
   const pairings = data.pairings ?? []
   const playGroups = data.playGroups ?? []
+  const stablefordSpecialHoleRules = data.stablefordSpecialHoleRules ?? []
   const activeRoster = roster.filter((player: any) => player.is_active)
   const successfulQueries = loaderDebug.filter((entry: any) => entry.ok).map((entry: any) => entry.query).join(', ') || 'none'
   const failedQueries = loaderDebug.filter((entry: any) => !entry.ok)
@@ -1227,6 +1364,7 @@ export function TournamentAdminControlCenter({ data, view, rosterTab = 'assigned
     ['overview', 'Overview', true],
     ['basics', 'Edit Basics', true],
     ['details', 'Tournament Details', true],
+    ['scoring', 'Scoring Setup', true],
     ['players', 'Signed Up Players', true],
     ['groups', 'Groups / Teams', true],
     ['pairings', 'Manage Pairings', tournament.format_type === 'ironman_team_scramble'],
@@ -1238,6 +1376,7 @@ export function TournamentAdminControlCenter({ data, view, rosterTab = 'assigned
   let content: ReactNode = <Overview tournament={tournament} view={view} />
   if (view === 'basics') content = <Basics tournament={tournament} view={view} />
   if (view === 'details') content = <Details tournament={tournament} view={view} />
+  if (view === 'scoring') content = <ScoringSetup tournament={tournament} view={view} stablefordSpecialHoleRules={stablefordSpecialHoleRules} />
   if (view === 'players') content = <SignedUpPlayers tournament={tournament} roster={roster} playGroups={playGroups} availableProfiles={availableProfiles} availableProfilesError={availableProfilesError} availableProfilesSource={availableProfilesSource} rosterTab={rosterTab} />
   if (view === 'groups') content = <TeamsAndGroups tournament={tournament} teams={teams} playGroups={playGroups} activeRoster={activeRoster} />
   if (view === 'pairings' && tournament.format_type === 'ironman_team_scramble') content = <Pairings tournament={tournament} pairings={pairings} teams={teams} />

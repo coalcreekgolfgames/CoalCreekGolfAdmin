@@ -2,7 +2,14 @@ import { notFound } from 'next/navigation'
 import { AdminCard } from '@/components/AdminCard'
 import { AdminShell } from '@/components/AdminShell'
 import { requireAdmin } from '@/lib/auth/require-admin'
-import { getOwnedTournamentById, getTournamentLiveLeaderboard } from '@/lib/queries/admin'
+import {
+  getOwnedTournamentById,
+  getTournamentLiveLeaderboard,
+  getTournamentStablefordHoleTallies,
+  getTournamentStablefordStandings,
+  type StablefordHoleTallyRow,
+  type StablefordStandingsRow,
+} from '@/lib/queries/admin'
 
 const PARS = [4, 4, 3, 5, 4, 4, 3, 5, 4, 4, 5, 3, 4, 4, 4, 3, 5, 4]
 const FULL_COURSE_PAR = PARS.reduce((sum, value) => sum + value, 0)
@@ -31,6 +38,65 @@ type DisplayLiveRow = LiveRow & {
   computed_flight_rank: number
   display_score: string
   display_name_resolved: string
+}
+
+type StablefordDisplayRow = StablefordStandingsRow & {
+  display_name_resolved: string
+}
+
+function resolveStablefordDisplayName(row: StablefordStandingsRow | StablefordHoleTallyRow) {
+  if (row.display_name?.trim()) return row.display_name.trim()
+  return `${row.first_name ?? ''} ${row.last_name ?? ''}`.trim() || 'Unknown Player'
+}
+
+function StablefordLeaderRow({
+  row,
+}: {
+  row: StablefordDisplayRow
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-2xl border border-[#E1D9CA] bg-white px-4 py-3">
+      <div className="flex items-center gap-4">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F4F0E7] text-sm font-black text-[#18341D]">
+          {row.overall_rank ?? '-'}
+        </div>
+        <div>
+          <div className="font-black text-[#18341D]">{row.display_name_resolved}</div>
+          <div className="text-sm text-[#5F655C]">
+            Counting rounds: {row.counting_rounds_count ?? 0}
+            {typeof row.dropped_rounds_count === 'number' && row.dropped_rounds_count > 0
+              ? ` · Dropped rounds: ${row.dropped_rounds_count}`
+              : ''}
+          </div>
+        </div>
+      </div>
+      <div className="text-right">
+        <div className="text-lg font-black text-[#18341D]">{row.stableford_points_total ?? 0} pts</div>
+        <div className="text-sm text-[#5F655C]">
+          Best counting round: {row.best_counting_round_total ?? '-'}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function StablefordHoleTallyRowCard({
+  row,
+}: {
+  row: StablefordHoleTallyRow
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-2xl border border-[#E1D9CA] bg-white px-4 py-3">
+      <div>
+        <div className="font-black text-[#18341D]">{resolveStablefordDisplayName(row)}</div>
+        <div className="text-sm text-[#5F655C]">Rank {row.overall_rank ?? '-'} · {row.stableford_points_total ?? 0} pts</div>
+      </div>
+      <div className="text-right">
+        <div className="text-sm font-black text-[#18341D]">All Rounds: {row.all_rounds_stroke_total ?? 0}</div>
+        <div className="text-sm text-[#5F655C]">Top Counting Rounds: {row.counting_rounds_stroke_total ?? 0}</div>
+      </div>
+    </div>
+  )
 }
 
 function isTeamFormat(formatType: string | null | undefined) {
@@ -195,8 +261,23 @@ export default async function TournamentLivePage({
   const tournament = await getOwnedTournamentById(user.id, id).catch(() => null)
   if (!tournament) notFound()
 
-  const liveRows = await getTournamentLiveLeaderboard(user.id, id)
+  const stablefordFormat = tournament.scoring_format === 'stableford'
+  const [liveRows, stablefordStandingsResult, stablefordHoleTalliesResult] = await Promise.all([
+    getTournamentLiveLeaderboard(user.id, id),
+    stablefordFormat ? getTournamentStablefordStandings(user.id, id) : Promise.resolve([] as StablefordStandingsRow[]),
+    stablefordFormat ? getTournamentStablefordHoleTallies(user.id, id, 6) : Promise.resolve({
+      is_visible: false,
+      hidden_reason: null,
+      hole_number: 6,
+      tallies: [] as StablefordHoleTallyRow[],
+    }),
+  ])
   const normalizedRows = normalizeLiveRows(liveRows as LiveRow[], tournament.format_type)
+  const stablefordStandings = stablefordStandingsResult.map((row) => ({
+    ...row,
+    display_name_resolved: resolveStablefordDisplayName(row),
+  }))
+  const stablefordHoleTallies = stablefordHoleTalliesResult
   const grouped = new Map<string, LiveRow[]>()
 
   for (const row of normalizedRows) {
@@ -250,13 +331,59 @@ export default async function TournamentLivePage({
             </div>
             <div className="rounded-2xl bg-white p-4 shadow-sm">
               <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#8A857B]">Score Display</div>
-              <div className="mt-2 text-lg font-black text-[#18341D]">{teamFormat ? 'To Par' : 'Strokes'}</div>
+              <div className="mt-2 text-lg font-black text-[#18341D]">
+                {stablefordFormat ? 'Stableford Points' : teamFormat ? 'To Par' : 'Strokes'}
+              </div>
             </div>
           </div>
         </div>
       </AdminCard>
 
-      {normalizedRows.length === 0 ? (
+      {stablefordFormat ? (
+        <div className="space-y-6">
+          <AdminCard>
+            <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Stableford Standings</div>
+            <div className="mt-3 text-2xl font-black text-[#18341D]">Tournament Points Board</div>
+            <div className="mt-3 text-sm leading-6 text-[#5F655C]">
+              Rankings are based on the sum of each player&apos;s counting Stableford rounds, with best-round limits applied by the event profile.
+            </div>
+            <div className="mt-4 grid gap-3">
+              {stablefordStandings.length > 0 ? (
+                stablefordStandings.map((row) => (
+                  <StablefordLeaderRow key={`stableford-${row.user_id}`} row={row} />
+                ))
+              ) : (
+                <div className="text-sm text-[#5F655C]">No Stableford standings are available yet.</div>
+              )}
+            </div>
+          </AdminCard>
+
+          <AdminCard>
+            <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Hole 6 Tally</div>
+            <div className="mt-3 text-2xl font-black text-[#18341D]">Special Hole Stroke Totals</div>
+            {stablefordHoleTallies.is_visible ? (
+              <>
+                <div className="mt-3 text-sm leading-6 text-[#5F655C]">
+                  All-round totals use actual strokes from every submitted event round. Top counting rounds totals use only the rounds currently counted toward each player&apos;s standings.
+                </div>
+                <div className="mt-4 grid gap-3">
+                  {stablefordHoleTallies.tallies.length > 0 ? (
+                    stablefordHoleTallies.tallies.map((row) => (
+                      <StablefordHoleTallyRowCard key={`hole6-${row.user_id}`} row={row} />
+                    ))
+                  ) : (
+                    <div className="text-sm text-[#5F655C]">No Hole 6 tally data is available yet.</div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="mt-3 text-sm leading-6 text-[#5F655C]">
+                {stablefordHoleTallies.hidden_reason ?? 'Special-hole tallies are hidden right now.'}
+              </div>
+            )}
+          </AdminCard>
+        </div>
+      ) : normalizedRows.length === 0 ? (
         <AdminCard>
           <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">No live rows yet</div>
           <div className="mt-3 text-2xl font-black text-[#18341D]">No rounds have posted scoring data yet.</div>

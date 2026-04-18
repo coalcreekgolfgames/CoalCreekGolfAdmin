@@ -10,9 +10,13 @@ type EventTemplate =
   | 'ladies_night'
   | 'mixed_night'
   | 'league_night'
+  | 'stableford_7_day'
 
 type FormatType = 'individual_stroke_play' | 'scramble' | 'ironman_team_scramble'
 type StartMode = 'sequential' | 'shotgun_start'
+type ScoringFormat = 'stroke_play' | 'stableford'
+type StablefordMode = 'standard' | 'net' | 'modified'
+type StablefordModifiedPreset = 'club_default'
 
 type BuilderTeam = {
   id: string
@@ -28,15 +32,26 @@ type BuilderPairing = {
   startingHole?: number | null
 }
 
+type SpecialHoleRuleDraft = {
+  holeNumber: number
+  mustHoleOut?: boolean | null
+  trackStrokeTally?: boolean | null
+}
+
 const EVENT_TEMPLATES: EventTemplate[] = [
   'standard_tournament',
   'mens_night',
   'ladies_night',
   'mixed_night',
   'league_night',
+  'stableford_7_day',
 ]
 
 const START_MODES: StartMode[] = ['sequential', 'shotgun_start']
+const SCORING_FORMATS: ScoringFormat[] = ['stroke_play', 'stableford']
+const STABLEFORD_MODES: StablefordMode[] = ['standard', 'net']
+const LEGACY_STABLEFORD_MODES = ['standard', 'net', 'modified']
+const STABLEFORD_MODIFIED_PRESETS: StablefordModifiedPreset[] = ['club_default']
 const DEFAULT_TOURNAMENT_COURSE = 'Coal Creek Golf Resort'
 
 function randomInviteCode() {
@@ -132,6 +147,34 @@ async function insertPairing(
   if (error) throw new Error(error.message || 'Failed to create pairing.')
 }
 
+async function replaceTournamentSpecialHoleRules(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  tournamentId: string,
+  rules: SpecialHoleRuleDraft[],
+) {
+  const { error: deleteError } = await supabase
+    .from('tournament_special_hole_rules')
+    .delete()
+    .eq('tournament_id', tournamentId)
+
+  if (deleteError) throw new Error(deleteError.message || 'Failed to clear special hole rules.')
+
+  if (rules.length === 0) return
+
+  const rows = rules.map((rule) => ({
+    tournament_id: tournamentId,
+    hole_number: rule.holeNumber,
+    must_hole_out: !!rule.mustHoleOut,
+    track_stroke_tally: !!rule.trackStrokeTally,
+  }))
+
+  const { error } = await supabase
+    .from('tournament_special_hole_rules')
+    .insert(rows)
+
+  if (error) throw new Error(error.message || 'Failed to save special hole rules.')
+}
+
 export async function createTournamentAction(formData: FormData) {
   const supabase = await createClient()
 
@@ -161,6 +204,13 @@ export async function createTournamentAction(formData: FormData) {
   const formatType = (getString(formData, 'format_type') || 'individual_stroke_play') as FormatType
   const startMode = (getString(formData, 'start_mode') || 'sequential') as StartMode
   const visibility = getString(formData, 'visibility') || 'public'
+  const scoringFormat = (getString(formData, 'scoring_format') || 'stroke_play') as ScoringFormat
+  const stablefordMode = (getString(formData, 'stableford_mode') || 'standard') as StablefordMode
+  const stablefordModifiedPreset = (getString(formData, 'stableford_modified_preset') || 'club_default') as StablefordModifiedPreset
+  const handicapEnabled = getCheckbox(formData, 'handicap_enabled')
+  const holeCount = Number(getString(formData, 'hole_count') || '18')
+  const unlimitedRoundsAllowed = getCheckbox(formData, 'unlimited_rounds_allowed')
+  const bestRoundsCount = getNumberOrNull(getString(formData, 'best_rounds_count'))
   const maxActivePlayersRaw = getString(formData, 'max_active_players')
   const maxActivePlayers = maxActivePlayersRaw ? Number(maxActivePlayersRaw) : 144
   const isRecurring = getCheckbox(formData, 'is_recurring')
@@ -185,12 +235,27 @@ export async function createTournamentAction(formData: FormData) {
   const confirmationRule = legacyConfirmationFromRoundAcceptance(roundAcceptanceRule)
   const builderTeams = parseBuilderJson<BuilderTeam[]>(getString(formData, 'builder_teams'), [])
   const builderPairings = parseBuilderJson<BuilderPairing[]>(getString(formData, 'builder_pairings'), [])
+  const specialHoleRules = parseBuilderJson<SpecialHoleRuleDraft[]>(getString(formData, 'special_hole_rules'), [])
 
   if (!name) throw new Error('Tournament name is required.')
   if (!startDate) throw new Error('Start date is required.')
   if (!endDate) throw new Error('End date is required.')
   if (!EVENT_TEMPLATES.includes(eventTemplate)) throw new Error('Invalid event template.')
   if (!START_MODES.includes(startMode)) throw new Error('Invalid start mode.')
+  if (!SCORING_FORMATS.includes(scoringFormat)) throw new Error('Invalid scoring format.')
+  if (!LEGACY_STABLEFORD_MODES.includes(stablefordMode)) throw new Error('Invalid Stableford mode.')
+  if (!STABLEFORD_MODIFIED_PRESETS.includes(stablefordModifiedPreset)) {
+    throw new Error('Invalid Modified Stableford preset.')
+  }
+  if (!Number.isInteger(holeCount) || holeCount < 1 || holeCount > 18) {
+    throw new Error('Hole count must be between 1 and 18.')
+  }
+  if (bestRoundsCount !== null && !Number.isInteger(bestRoundsCount)) {
+    throw new Error('Best rounds count must be a whole number.')
+  }
+  if (bestRoundsCount !== null && bestRoundsCount < 1) {
+    throw new Error('Best rounds count must be at least 1.')
+  }
   if (!Number.isFinite(maxActivePlayers) || maxActivePlayers < 4 || maxActivePlayers > 144) {
     throw new Error('Max active players must be between 4 and 144.')
   }
@@ -237,9 +302,33 @@ export async function createTournamentAction(formData: FormData) {
     }
   }
 
+  const normalizedSpecialHoleRules = specialHoleRules
+    .map((rule) => ({
+      holeNumber: Number(rule.holeNumber),
+      mustHoleOut: !!rule.mustHoleOut,
+      trackStrokeTally: !!rule.trackStrokeTally,
+    }))
+    .filter((rule) => rule.mustHoleOut || rule.trackStrokeTally)
+
+  if (normalizedSpecialHoleRules.some((rule) => !Number.isInteger(rule.holeNumber) || rule.holeNumber < 1 || rule.holeNumber > 18)) {
+    throw new Error('Special hole rules must target holes between 1 and 18.')
+  }
+
+  const uniqueRuleHoles = new Set(normalizedSpecialHoleRules.map((rule) => rule.holeNumber))
+  if (uniqueRuleHoles.size !== normalizedSpecialHoleRules.length) {
+    throw new Error('Only one special rule entry is allowed per hole.')
+  }
+
   const tournament = await insertTournament(
     supabase,
     {
+      // Net Stableford is the v1 handicap-aware mode, so keep handicap on automatically.
+      handicap_enabled: scoringFormat === 'stableford' && stablefordMode === 'net' ? true : handicapEnabled,
+      reveal_special_hole_tallies_after_event: eventTemplate === 'stableford_7_day',
+      stableford_modified_preset:
+        scoringFormat === 'stableford' && stablefordMode === 'modified'
+          ? stablefordModifiedPreset
+          : null,
       owner_user_id: user.id,
       name,
       description: description || null,
@@ -253,6 +342,11 @@ export async function createTournamentAction(formData: FormData) {
       event_template: eventTemplate,
       format_type: formatType,
       start_mode: startMode,
+      scoring_format: scoringFormat,
+      stableford_mode: stablefordMode,
+      hole_count: holeCount,
+      unlimited_rounds_allowed: unlimitedRoundsAllowed,
+      best_rounds_count: bestRoundsCount,
       visibility,
       max_active_players: maxActivePlayers,
       is_recurring: isRecurring,
@@ -285,6 +379,8 @@ export async function createTournamentAction(formData: FormData) {
       }
     }
   }
+
+  await replaceTournamentSpecialHoleRules(supabase, tournament.id, normalizedSpecialHoleRules)
 
   revalidatePath('/tournaments')
   redirect(`/tournaments/${tournament.id}`)
