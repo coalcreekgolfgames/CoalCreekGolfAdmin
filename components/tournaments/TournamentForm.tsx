@@ -98,12 +98,12 @@ const TEMPLATES: Record<EventTemplate, TemplateConfig> = {
 const prettyFormat = (v: FormatType) => v === 'scramble' ? 'Scramble' : v === 'ironman_team_scramble' ? 'Ironman Team Scramble' : 'Individual Stroke Play'
 const prettyScoringFormat = (v: ScoringFormat) => v === 'stableford' ? 'Stableford' : 'Stroke Play'
 const prettyStablefordMode = (v: StablefordMode) => v === 'net' ? 'Net' : v === 'modified' ? 'Modified' : 'Standard'
-const prettyModifiedStablefordPreset = (v: StablefordModifiedPreset) => v === 'club_default' ? 'Default preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1' : v
+const prettyModifiedStablefordPreset = (v: StablefordModifiedPreset) => v === 'club_default' ? 'Default preset: Albatross 4, Eagle 3, Birdie 2, Par 1, Bogey 0, More than bogey -1' : v
 const prettyStartMode = (v: StartMode) => v === 'shotgun_start' ? 'Shotgun Start' : 'Sequential'
 const prettyLeaderboard = (v: LeaderboardVisibility) => v === 'tournament_public' ? 'Tournament Public' : v === 'admin_only' ? 'Admin Only' : 'Participants Only'
 const prettyAcceptance = (v: RoundAcceptanceRule) => ({ scorekeeper_final: 'Scorekeeper Final', one_other_app_user_confirms: 'One Other App User Confirms', majority_app_users: 'Majority of App Users', admin_finalizes: 'Admin Finalizes', all_app_users_confirm: 'All App Users Confirm', cross_card_compare: 'Cross-Card Compare' }[v])
 const prettyLive = (v: LiveScoringMode) => v === 'hole_by_hole_live' ? 'Hole-by-Hole Live' : 'Round-End Only'
-const eventCategory = (t: EventTemplate) => t
+const eventCategory = (t: EventTemplate) => t === 'stableford_7_day' ? 'standard_tournament' : t
 const createId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 10)}`
 const createTeam = (name: string, hole = '1'): TeamDraft => ({ id: createId('team'), name, startingHole: hole })
 const createPairing = (teamAId = '', teamBId = '', hole = '1'): PairingDraft => ({ id: createId('pairing'), name: '', teamAId, teamBId, startingHole: hole })
@@ -112,6 +112,12 @@ const DEFAULT_TOURNAMENT_COURSE = 'Coal Creek Golf Resort'
 
 function defaultSpecialHoleRules() {
   return [] as SpecialHoleRuleDraft[]
+}
+
+function lockedSpecialHoleRules(template: EventTemplate) {
+  return template === 'stableford_7_day'
+    ? [{ holeNumber: 6, mustHoleOut: true, trackStrokeTally: true }]
+    : null
 }
 
 function formatDateString(date: Date) {
@@ -264,6 +270,10 @@ export function TournamentForm() {
   const chooseFormat = (format: FormatType) => setAnswers((current) => ({ ...current, format, roundAcceptanceRule: defaultAcceptance(format), ...normalizeSetup(format, current.teams, current.pairings) }))
   const setSpecialHoleRule = (holeNumber: number, patch: Partial<SpecialHoleRuleDraft>) => {
     setAnswers((current) => {
+      const lockedRules = lockedSpecialHoleRules(current.template)
+      if (lockedRules) {
+        return { ...current, specialHoleRules: lockedRules }
+      }
       const existing = current.specialHoleRules.find((rule) => rule.holeNumber === holeNumber) ?? {
         holeNumber,
         mustHoleOut: false,
@@ -466,21 +476,36 @@ export function TournamentForm() {
               {answers.scoringFormat === 'stableford' ? (
                 <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
                   <div className="text-lg font-black text-[#18341D]">Special Hole Rules</div>
-                  <div className="mt-2 text-sm leading-6 text-[#666B63]">Scaffold hole-specific behavior now so the player app and leaderboard logic can hook into it later.</div>
-                  <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                    {HOLES.map((hole) => {
-                      const rule = answers.specialHoleRules.find((entry) => entry.holeNumber === Number(hole)) ?? { holeNumber: Number(hole), mustHoleOut: false, trackStrokeTally: false }
-                      return (
-                        <div key={hole} className="rounded-2xl border border-[#E7DFD1] bg-[#FFFDF8] p-4">
-                          <div className="text-sm font-black text-[#18341D]">Hole {hole}</div>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <button type="button" onClick={() => setSpecialHoleRule(Number(hole), { mustHoleOut: !rule.mustHoleOut })} className={`rounded-xl px-3 py-2 text-xs font-semibold ${rule.mustHoleOut ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Must Hole Out</button>
-                            <button type="button" onClick={() => setSpecialHoleRule(Number(hole), { trackStrokeTally: !rule.trackStrokeTally })} className={`rounded-xl px-3 py-2 text-xs font-semibold ${rule.trackStrokeTally ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Track Stroke Tally</button>
-                          </div>
+                  {answers.template === 'stableford_7_day' ? (
+                    <>
+                      <div className="mt-2 text-sm leading-6 text-[#666B63]">7-Day Stableford always tracks Hole 6 only. Other holes are not configurable for this event profile.</div>
+                      <div className="mt-4 rounded-2xl border border-[#E7DFD1] bg-[#FFFDF8] p-4">
+                        <div className="text-sm font-black text-[#18341D]">Hole 6</div>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <span className="rounded-xl bg-[#18341D] px-3 py-2 text-xs font-semibold text-white">Must Hole Out</span>
+                          <span className="rounded-xl bg-[#18341D] px-3 py-2 text-xs font-semibold text-white">Track Stroke Tally</span>
                         </div>
-                      )
-                    })}
-                  </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mt-2 text-sm leading-6 text-[#666B63]">Scaffold hole-specific behavior now so the player app and leaderboard logic can hook into it later.</div>
+                      <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                        {HOLES.map((hole) => {
+                          const rule = answers.specialHoleRules.find((entry) => entry.holeNumber === Number(hole)) ?? { holeNumber: Number(hole), mustHoleOut: false, trackStrokeTally: false }
+                          return (
+                            <div key={hole} className="rounded-2xl border border-[#E7DFD1] bg-[#FFFDF8] p-4">
+                              <div className="text-sm font-black text-[#18341D]">Hole {hole}</div>
+                              <div className="mt-3 flex flex-wrap gap-2">
+                                <button type="button" onClick={() => setSpecialHoleRule(Number(hole), { mustHoleOut: !rule.mustHoleOut })} className={`rounded-xl px-3 py-2 text-xs font-semibold ${rule.mustHoleOut ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Must Hole Out</button>
+                                <button type="button" onClick={() => setSpecialHoleRule(Number(hole), { trackStrokeTally: !rule.trackStrokeTally })} className={`rounded-xl px-3 py-2 text-xs font-semibold ${rule.trackStrokeTally ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Track Stroke Tally</button>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : null}
             </div>

@@ -53,6 +53,9 @@ const STABLEFORD_MODES: StablefordMode[] = ['standard', 'net']
 const LEGACY_STABLEFORD_MODES = ['standard', 'net', 'modified']
 const STABLEFORD_MODIFIED_PRESETS: StablefordModifiedPreset[] = ['club_default']
 const DEFAULT_TOURNAMENT_COURSE = 'Coal Creek Golf Resort'
+const STABLEFORD_7_DAY_SPECIAL_HOLE_RULES: SpecialHoleRuleDraft[] = [
+  { holeNumber: 6, mustHoleOut: true, trackStrokeTally: true },
+]
 
 function randomInviteCode() {
   return Math.random().toString(36).slice(2, 8).toUpperCase()
@@ -84,6 +87,28 @@ function defaultRoundAcceptanceForFormat(formatType: string) {
 function legacyConfirmationFromRoundAcceptance(rule: string) {
   if (rule === 'majority_app_users') return 'majority'
   return 'all_players'
+}
+
+function normalizeEventCategory(eventTemplate: EventTemplate, rawEventCategory: string) {
+  if (eventTemplate === 'stableford_7_day') {
+    // The legacy tournaments_event_category_check only permits the original
+    // event-category values. Keep Stableford as a first-class template while
+    // storing a compatible event_category for existing environments.
+    return 'standard_tournament'
+  }
+
+  return rawEventCategory || eventTemplate
+}
+
+function normalizeSpecialHoleRulesForTemplate(
+  eventTemplate: EventTemplate,
+  rules: SpecialHoleRuleDraft[],
+) {
+  if (eventTemplate === 'stableford_7_day') {
+    return STABLEFORD_7_DAY_SPECIAL_HOLE_RULES
+  }
+
+  return rules
 }
 
 function parseBuilderJson<T>(raw: string, fallback: T): T {
@@ -200,7 +225,10 @@ export async function createTournamentAction(formData: FormData) {
   const inviteCode = getString(formData, 'invite_code') || randomInviteCode()
   const status = getString(formData, 'status') || 'active'
   const eventTemplate = (getString(formData, 'event_template') || 'standard_tournament') as EventTemplate
-  const eventCategory = getString(formData, 'event_category') || eventTemplate
+  const eventCategory = normalizeEventCategory(
+    eventTemplate,
+    getString(formData, 'event_category'),
+  )
   const formatType = (getString(formData, 'format_type') || 'individual_stroke_play') as FormatType
   const startMode = (getString(formData, 'start_mode') || 'sequential') as StartMode
   const visibility = getString(formData, 'visibility') || 'public'
@@ -302,7 +330,7 @@ export async function createTournamentAction(formData: FormData) {
     }
   }
 
-  const normalizedSpecialHoleRules = specialHoleRules
+  const normalizedSpecialHoleRules = normalizeSpecialHoleRulesForTemplate(eventTemplate, specialHoleRules)
     .map((rule) => ({
       holeNumber: Number(rule.holeNumber),
       mustHoleOut: !!rule.mustHoleOut,

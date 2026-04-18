@@ -69,7 +69,7 @@ function fmtStablefordMode(value: string | null | undefined) {
 }
 
 function fmtModifiedStablefordPreset(value: string | null | undefined) {
-  if (value === 'club_default') return 'Default preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1'
+  if (value === 'club_default') return 'Default preset: Albatross 4, Eagle 3, Birdie 2, Par 1, Bogey 0, More than bogey -1'
   return 'No preset selected'
 }
 
@@ -435,6 +435,7 @@ function Basics({ tournament, view }: { tournament: any; view: string }) {
 function ScoringSetup({ tournament, view, stablefordSpecialHoleRules }: { tournament: any; view: string; stablefordSpecialHoleRules: any[] }) {
   const specialHoleRules = stablefordSpecialHoleRules ?? []
   const specialRuleByHole = new Map(specialHoleRules.map((rule: any) => [Number(rule.hole_number), rule]))
+  const stableford7Day = tournament.event_template === 'stableford_7_day'
 
   return (
     <div className="grid gap-5">
@@ -478,7 +479,7 @@ function ScoringSetup({ tournament, view, stablefordSpecialHoleRules }: { tourna
             <div>
               <label className="text-sm font-bold text-[#18341D]">Modified Stableford Preset</label>
               <select name="stableford_modified_preset" defaultValue={tournament.stableford_modified_preset ?? 'club_default'} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">
-                <option value="club_default">Default preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1</option>
+                <option value="club_default">Default preset: Albatross 4, Eagle 3, Birdie 2, Par 1, Bogey 0, More than bogey -1</option>
               </select>
             </div>
             <div>
@@ -507,41 +508,72 @@ function ScoringSetup({ tournament, view, stablefordSpecialHoleRules }: { tourna
             Net Stableford implies handicap support. If Net is selected, the save action keeps handicap enabled automatically.
           </div>
           <div className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8A651F]">
-            Modified Stableford preset: Albatross 8, Eagle 5, Birdie 2, Par 0, Bogey or worse -1.
+            Modified Stableford preset: Albatross 4, Eagle 3, Birdie 2, Par 1, Bogey 0, More than bogey -1.
           </div>
           <div>
             <div className="text-sm font-bold text-[#18341D]">Special Hole Rules</div>
-            <div className="mt-2 text-sm leading-6 text-[#5F655C]">This is the saved baseline shape for hole-specific Stableford/event rules. Hole-level scoring behavior is not implemented yet.</div>
-            <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {HOLES.map((hole) => {
-                const rule = specialRuleByHole.get(hole)
-                return (
-                  <div key={hole} className="rounded-2xl border border-[#E7DFD1] bg-white p-4">
-                    <div className="text-sm font-black text-[#18341D]">Hole {hole}</div>
-                    <div className="mt-3 space-y-2 text-sm text-[#5F655C]">
-                      <label className="flex items-center gap-2">
-                        <input
-                          name={`must_hole_out_${hole}`}
-                          type="checkbox"
-                          defaultChecked={!!rule?.must_hole_out}
-                          className="h-4 w-4 rounded border-[#B9B1A3]"
-                        />
-                        Must hole out
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input
-                          name={`track_stroke_tally_${hole}`}
-                          type="checkbox"
-                          defaultChecked={!!rule?.track_stroke_tally}
-                          className="h-4 w-4 rounded border-[#B9B1A3]"
-                        />
-                        Track stroke tally
-                      </label>
-                    </div>
+            {stableford7Day ? (
+              <>
+                <div className="mt-2 text-sm leading-6 text-[#5F655C]">7-Day Stableford locks special-hole configuration to Hole 6 only. Saving this form preserves Hole 6 as must-hole-out plus stroke tally tracking.</div>
+                <div className="mt-4 rounded-2xl border border-[#E7DFD1] bg-white p-4">
+                  <div className="text-sm font-black text-[#18341D]">Hole 6</div>
+                  <div className="mt-3 space-y-2 text-sm text-[#5F655C]">
+                    <label className="flex items-center gap-2">
+                      <input
+                        name="must_hole_out_6"
+                        type="checkbox"
+                        defaultChecked={true}
+                        className="h-4 w-4 rounded border-[#B9B1A3]"
+                      />
+                      Must hole out
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        name="track_stroke_tally_6"
+                        type="checkbox"
+                        defaultChecked={true}
+                        className="h-4 w-4 rounded border-[#B9B1A3]"
+                      />
+                      Track stroke tally
+                    </label>
                   </div>
-                )
-              })}
-            </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="mt-2 text-sm leading-6 text-[#5F655C]">This is the saved baseline shape for hole-specific Stableford/event rules. Hole-level scoring behavior is not implemented yet.</div>
+                <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {HOLES.map((hole) => {
+                    const rule = specialRuleByHole.get(hole)
+                    return (
+                      <div key={hole} className="rounded-2xl border border-[#E7DFD1] bg-white p-4">
+                        <div className="text-sm font-black text-[#18341D]">Hole {hole}</div>
+                        <div className="mt-3 space-y-2 text-sm text-[#5F655C]">
+                          <label className="flex items-center gap-2">
+                            <input
+                              name={`must_hole_out_${hole}`}
+                              type="checkbox"
+                              defaultChecked={!!rule?.must_hole_out}
+                              className="h-4 w-4 rounded border-[#B9B1A3]"
+                            />
+                            Must hole out
+                          </label>
+                          <label className="flex items-center gap-2">
+                            <input
+                              name={`track_stroke_tally_${hole}`}
+                              type="checkbox"
+                              defaultChecked={!!rule?.track_stroke_tally}
+                              className="h-4 w-4 rounded border-[#B9B1A3]"
+                            />
+                            Track stroke tally
+                          </label>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </>
+            )}
           </div>
           <div><AdminButton type="submit">Save Scoring Setup</AdminButton></div>
         </form>

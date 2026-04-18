@@ -109,6 +109,31 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong while saving.'
 }
 
+function normalizeEventCategory(eventTemplate: string) {
+  if (eventTemplate === 'stableford_7_day') {
+    return 'standard_tournament'
+  }
+
+  return eventTemplate
+}
+
+function normalizeSpecialHoleRulesForTemplate(
+  eventTemplate: string,
+  rules: Array<{ hole_number: number; must_hole_out: boolean; track_stroke_tally: boolean }>,
+) {
+  if (eventTemplate === 'stableford_7_day') {
+    return [
+      {
+        hole_number: 6,
+        must_hole_out: true,
+        track_stroke_tally: true,
+      },
+    ]
+  }
+
+  return rules
+}
+
 function buildTournamentUrl(tournamentId: string, view: string, params?: Record<string, string>) {
   const search = new URLSearchParams({ view })
   if (params) {
@@ -338,7 +363,7 @@ export async function updateTournamentBasicsAction(formData: FormData) {
       end_date: endDate,
       status,
       event_template: eventTemplate,
-      event_category: eventTemplate,
+      event_category: normalizeEventCategory(eventTemplate),
       start_mode: startMode,
     })
     .eq('id', tournament.id)
@@ -442,6 +467,9 @@ export async function updateTournamentScoringAction(formData: FormData) {
       throw new Error('Hole count must be between 1 and 18.')
     }
 
+    const tournament = await verifyOwnedTournament(tournamentId, user.id)
+    const adminSupabase = createAdminClient()
+
     const checkboxRules = Array.from({ length: 18 }, (_, index) => index + 1)
       .map((holeNumber) => ({
         holeNumber,
@@ -450,13 +478,16 @@ export async function updateTournamentScoringAction(formData: FormData) {
       }))
       .filter((rule) => rule.mustHoleOut || rule.trackStrokeTally)
 
-    const normalizedSpecialHoleRules = (checkboxRules.length > 0 ? checkboxRules : specialHoleRules)
+    const normalizedSpecialHoleRules = normalizeSpecialHoleRulesForTemplate(
+      tournament.event_template,
+      (checkboxRules.length > 0 ? checkboxRules : specialHoleRules)
       .map((rule) => ({
         hole_number: Number(rule.holeNumber),
         must_hole_out: !!rule.mustHoleOut,
         track_stroke_tally: !!rule.trackStrokeTally,
       }))
-      .filter((rule) => rule.must_hole_out || rule.track_stroke_tally)
+      .filter((rule) => rule.must_hole_out || rule.track_stroke_tally),
+    )
 
     if (normalizedSpecialHoleRules.some((rule) => !Number.isInteger(rule.hole_number) || rule.hole_number < 1 || rule.hole_number > 18)) {
       throw new Error('Special hole rules must target holes between 1 and 18.')
@@ -466,9 +497,6 @@ export async function updateTournamentScoringAction(formData: FormData) {
     if (uniqueHoleNumbers.size !== normalizedSpecialHoleRules.length) {
       throw new Error('Only one special rule entry is allowed per hole.')
     }
-
-    const tournament = await verifyOwnedTournament(tournamentId, user.id)
-    const adminSupabase = createAdminClient()
     const revealSpecialHoleTalliesAfterEvent = tournament.event_template === 'stableford_7_day'
 
     const { error: tournamentError } = await adminSupabase
