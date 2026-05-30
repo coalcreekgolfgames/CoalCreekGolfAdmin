@@ -2,14 +2,17 @@ import { AdminShell } from '@/components/AdminShell'
 import { AdminCard } from '@/components/AdminCard'
 import { AdminButton } from '@/components/AdminButton'
 import { requireAdmin } from '@/lib/auth/require-admin'
+import { adminTestingEnabled } from '@/lib/admin/testing'
 import { getOwnedGuestProfiles, getOwnedPlayGroups } from '@/lib/queries/groups'
 import {
   addGuestToGroupAction,
   createPlayGroupAction,
   snapshotRoundFromGroupAction,
 } from './actions'
+import { notFound } from 'next/navigation'
 
 export default async function TestingGroupsPage() {
+  if (!adminTestingEnabled()) notFound()
   const { user } = await requireAdmin()
   const [groups, guestProfiles] = await Promise.all([
     getOwnedPlayGroups(user.id),

@@ -1,29 +1,35 @@
 import Link from 'next/link'
+import { AdminShell } from '@/components/AdminShell'
+import { AdminButton } from '@/components/AdminButton'
 import { TournamentForm } from '@/components/tournaments/TournamentForm'
 import { requireAdmin } from '@/lib/auth/require-admin'
 
-export default async function NewTournamentPage() {
+export default async function NewTournamentPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>
+}) {
   await requireAdmin()
+  const { error = '' } = await searchParams
 
   return (
-    <div className="min-h-screen bg-[#F4F0E7]">
-      <header className="border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1120px] items-center justify-between gap-4 px-6 py-5">
-          <div>
-            <div className="text-xl font-bold text-slate-900">Golf Tournament Admin</div>
-            <div className="text-sm text-slate-500">Owner portal</div>
-          </div>
+    <AdminShell
+      title="Create Tournament"
+      subtitle="Set up a Coal Creek event with tournament basics, scoring rules, and player-ready details."
+    >
+      <div className="mb-6 flex flex-wrap gap-3">
+        <Link href="/tournaments">
+          <AdminButton variant="secondary">Back to Tournaments</AdminButton>
+        </Link>
+      </div>
 
-          <nav className="flex items-center gap-4 text-sm font-semibold text-slate-700">
-            <Link href="/dashboard">Dashboard</Link>
-            <Link href="/tournaments">Tournaments</Link>
-          </nav>
+      {error ? (
+        <div className="mb-6 rounded-2xl border border-[#F2C7C0] bg-[#FFF4F1] px-4 py-3 text-sm font-semibold text-[#8E2C20]">
+          {error}
         </div>
-      </header>
+      ) : null}
 
-      <main className="mx-auto max-w-[1200px] px-6 py-8">
-        <TournamentForm />
-      </main>
-    </div>
+      <TournamentForm />
+    </AdminShell>
   )
 }

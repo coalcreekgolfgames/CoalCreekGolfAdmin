@@ -9,9 +9,11 @@
 html, body {
   margin: 0;
   padding: 0;
-  font-family: Arial, Helvetica, sans-serif;
-  background: #f8fafc;
-  color: #0f172a;
+  font-family: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
+  background:
+    radial-gradient(circle at top, rgba(215, 192, 138, 0.18), transparent 38%),
+    linear-gradient(180deg, #fbf8f2 0%, #f4f0e7 100%);
+  color: #18341d;
 }
 
 a {
@@ -21,6 +23,10 @@ a {
 
 button, input, textarea, select {
   font: inherit;
+}
+
+.cc-admin-body {
+  min-height: 100vh;
 }
 
 .page-shell {
@@ -250,15 +256,20 @@ button, input, textarea, select {
   align-items: center;
   justify-content: center;
   padding: 24px;
+  background:
+    radial-gradient(circle at top left, rgba(183, 146, 79, 0.18), transparent 28%),
+    radial-gradient(circle at bottom right, rgba(47, 90, 53, 0.12), transparent 34%),
+    linear-gradient(180deg, #fbf8f2 0%, #f4f0e7 100%);
 }
 
 .login-card {
   width: 100%;
-  max-width: 440px;
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 18px;
-  padding: 28px;
+  max-width: 520px;
+  background: rgba(255, 253, 248, 0.96);
+  border: 1px solid #ddd4c5;
+  border-radius: 28px;
+  padding: 32px;
+  box-shadow: 0 24px 60px rgba(19, 33, 23, 0.12);
 }
 
 .error-box {
@@ -268,6 +279,26 @@ button, input, textarea, select {
   border-radius: 12px;
   padding: 12px 14px;
   margin-top: 14px;
+}
+
+.login-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #ede5d6;
+  color: #6a5d42;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  padding: 8px 12px;
+  text-transform: uppercase;
+}
+
+.login-kicker {
+  margin-top: 12px;
+  color: #5f655c;
+  font-size: 14px;
+  line-height: 1.7;
 }
 
 @media (max-width: 900px) {

@@ -17,7 +17,10 @@ export default async function PendingRoundsPage() {
       {rows.length === 0 ? (
         <AdminCard>
           <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">No pending rounds</div>
-          <div className="mt-3 text-2xl font-black text-[#18341D]">Everything is caught up.</div>
+          <div className="mt-3 text-2xl font-black text-[#18341D]">No pending rounds.</div>
+          <div className="mt-3 text-sm leading-6 text-[#5F655C]">
+            New rounds waiting for confirmation will appear here automatically.
+          </div>
         </AdminCard>
       ) : (
         <div className="grid gap-4">
@@ -28,11 +31,14 @@ export default async function PendingRoundsPage() {
                   <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Pending</div>
                   <div className="mt-2 text-2xl font-black text-[#18341D]">{row.tournaments?.name ?? 'Tournament'}</div>
                   <div className="mt-2 text-sm leading-6 text-[#5F655C]">
-                    {row.round_date} · {row.course_name || 'Course not set'} · Players: {row.player_count ?? '-'}
+                    {row.round_date} | {row.course_name || 'Course not set'} | Players: {row.player_count ?? '-'}
                   </div>
                 </div>
                 <Link href={`/tournaments/${row.tournament_id}/live`}>
                   <AdminButton type="button">Open Leaderboard</AdminButton>
+                </Link>
+                <Link href={`/tournaments/${row.tournament_id}/disputes`}>
+                  <AdminButton type="button" variant="secondary">Open Queue</AdminButton>
                 </Link>
               </div>
             </AdminCard>

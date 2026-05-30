@@ -2,8 +2,10 @@ import { AdminShell } from '@/components/AdminShell'
 import { AdminCard } from '@/components/AdminCard'
 import { AdminButton } from '@/components/AdminButton'
 import { requireAdmin } from '@/lib/auth/require-admin'
+import { adminTestingEnabled } from '@/lib/admin/testing'
 import { createClient } from '@/lib/supabase/server'
 import { createTestUsersAction, deleteTestUsersAction } from './actions'
+import { notFound } from 'next/navigation'
 
 const TEST_USERS = Array.from({ length: 8 }, (_, i) => {
   const n = i + 1
@@ -15,6 +17,7 @@ const TEST_USERS = Array.from({ length: 8 }, (_, i) => {
 })
 
 export default async function TestingUsersPage() {
+  if (!adminTestingEnabled()) notFound()
   await requireAdmin()
   const supabase = await createClient()
 

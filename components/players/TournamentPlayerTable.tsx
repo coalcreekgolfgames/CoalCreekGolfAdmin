@@ -1,6 +1,7 @@
 import { addPlayerToTournamentAction, removePlayerFromTournamentAction } from '@/app/tournaments/[id]/players/actions'
 import { AdminCard } from '@/components/AdminCard'
 import { AdminButton } from '@/components/AdminButton'
+import { ConfirmSubmitButton } from '@/components/ConfirmSubmitButton'
 
 export function TournamentPlayerTable({
   tournamentId,
@@ -25,6 +26,11 @@ export function TournamentPlayerTable({
       </div>
 
       <div className="overflow-x-auto">
+        {players.length === 0 ? (
+          <div className="mb-4 rounded-2xl border border-dashed border-[#D7D0C2] bg-white px-4 py-4 text-sm leading-6 text-[#5F655C]">
+            No tournament players yet.
+          </div>
+        ) : null}
         <table className="min-w-full border-separate border-spacing-y-3">
           <thead>
             <tr>
@@ -68,7 +74,13 @@ export function TournamentPlayerTable({
                     <form action={removePlayerFromTournamentAction}>
                       <input type="hidden" name="tournament_id" value={tournamentId} />
                       <input type="hidden" name="user_id" value={row.user_id} />
-                      <AdminButton type="submit" variant="secondary">Remove</AdminButton>
+                      <ConfirmSubmitButton
+                        type="submit"
+                        variant="secondary"
+                        confirmMessage={`Remove ${row.profiles?.first_name ?? 'this player'} from the tournament?`}
+                      >
+                        Remove
+                      </ConfirmSubmitButton>
                     </form>
                   ) : (
                     <form action={addPlayerToTournamentAction}>

@@ -2,7 +2,9 @@
 
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
+import { isRedirectError } from 'next/dist/client/components/redirect-error'
 import { createClient } from '@/lib/supabase/server'
+import { getFriendlyAdminErrorMessage } from '@/lib/admin/errors'
 
 type EventTemplate =
   | 'standard_tournament'
@@ -12,7 +14,12 @@ type EventTemplate =
   | 'league_night'
   | 'stableford_7_day'
 
-type FormatType = 'individual_stroke_play' | 'scramble' | 'ironman_team_scramble'
+type FormatType =
+  | 'individual_stroke_play'
+  | 'scramble'
+  | 'ironman_team_scramble'
+  | 'singles_match_play'
+  | 'match_play_bracket'
 type StartMode = 'sequential' | 'shotgun_start'
 type ScoringFormat = 'stroke_play' | 'stableford'
 type StablefordMode = 'standard' | 'net' | 'modified'
@@ -200,156 +207,191 @@ async function replaceTournamentSpecialHoleRules(
   if (error) throw new Error(error.message || 'Failed to save special hole rules.')
 }
 
+async function upsertBirdiePotAddOn(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  tournamentId: string,
+  params: {
+    enabled: boolean
+    buyInAmount: number | null
+  },
+) {
+  const { error } = await supabase
+    .from('tournament_add_ons')
+    .upsert({
+      tournament_id: tournamentId,
+      add_on_type: 'birdie_pot',
+      enabled: params.enabled,
+      participation_mode: 'admin_managed_player_inclusion',
+      payout_mode: 'shared_pot_all_eligible',
+      buy_in_amount: params.enabled ? params.buyInAmount : null,
+      config_json: {},
+    }, {
+      onConflict: 'tournament_id,add_on_type',
+    })
+
+  if (error) throw new Error(error.message || 'Failed to save Birdie Pot add-on.')
+}
+
 export async function createTournamentAction(formData: FormData) {
-  const supabase = await createClient()
+  try {
+    const supabase = await createClient()
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
 
-  if (!user) redirect('/login')
+    if (!user) redirect('/login')
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, is_admin')
-    .eq('id', user.id)
-    .single()
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('id, is_admin')
+      .eq('id', user.id)
+      .single()
 
-  if (!profile?.is_admin) redirect('/login?reason=not-admin')
+    if (!profile?.is_admin) redirect('/login?reason=not-admin')
 
-  const name = getString(formData, 'name')
-  const description = getString(formData, 'description')
-  const courseName = getString(formData, 'course_name') || DEFAULT_TOURNAMENT_COURSE
-  const startDate = getString(formData, 'start_date')
-  const endDate = getString(formData, 'end_date')
-  const inviteCode = getString(formData, 'invite_code') || randomInviteCode()
-  const status = getString(formData, 'status') || 'active'
-  const eventTemplate = (getString(formData, 'event_template') || 'standard_tournament') as EventTemplate
-  const eventCategory = normalizeEventCategory(
-    eventTemplate,
-    getString(formData, 'event_category'),
-  )
-  const formatType = (getString(formData, 'format_type') || 'individual_stroke_play') as FormatType
-  const startMode = (getString(formData, 'start_mode') || 'sequential') as StartMode
-  const visibility = getString(formData, 'visibility') || 'public'
-  const scoringFormat = (getString(formData, 'scoring_format') || 'stroke_play') as ScoringFormat
-  const stablefordMode = (getString(formData, 'stableford_mode') || 'standard') as StablefordMode
-  const stablefordModifiedPreset = (getString(formData, 'stableford_modified_preset') || 'club_default') as StablefordModifiedPreset
-  const handicapEnabled = getCheckbox(formData, 'handicap_enabled')
-  const holeCount = Number(getString(formData, 'hole_count') || '18')
-  const unlimitedRoundsAllowed = getCheckbox(formData, 'unlimited_rounds_allowed')
-  const bestRoundsCount = getNumberOrNull(getString(formData, 'best_rounds_count'))
-  const maxActivePlayersRaw = getString(formData, 'max_active_players')
-  const maxActivePlayers = maxActivePlayersRaw ? Number(maxActivePlayersRaw) : 144
-  const isRecurring = getCheckbox(formData, 'is_recurring')
-  const recurrenceRule = isRecurring ? getString(formData, 'recurrence_rule') || null : null
-  const inviteCodeActive = getCheckbox(formData, 'invite_code_active')
-  const allowDirectAdd = getCheckbox(formData, 'allow_direct_add')
-  const roundAcceptanceRule =
-    getString(formData, 'round_acceptance_rule') || defaultRoundAcceptanceForFormat(formatType)
-  const liveScoringMode = getString(formData, 'live_scoring_mode') || 'hole_by_hole_live'
-  const leaderboardVisibility = getString(formData, 'leaderboard_visibility') || 'participants_only'
-  const birdiePotEnabled = getCheckbox(formData, 'birdie_pot_enabled')
-  const birdiePotShareMode = birdiePotEnabled
-    ? getString(formData, 'birdie_pot_share_mode') || 'single_share'
-    : 'single_share'
-  const birdiePotAmountRaw = getString(formData, 'birdie_pot_amount')
-  const birdiePotAmount = birdiePotEnabled
-    ? birdiePotAmountRaw
-      ? Number(birdiePotAmountRaw)
+    const name = getString(formData, 'name')
+    const description = getString(formData, 'description')
+    const courseName = getString(formData, 'course_name') || DEFAULT_TOURNAMENT_COURSE
+    const startDate = getString(formData, 'start_date')
+    const endDate = getString(formData, 'end_date')
+    const inviteCode = getString(formData, 'invite_code') || randomInviteCode()
+    const status = getString(formData, 'status') || 'active'
+    const eventTemplate = (getString(formData, 'event_template') || 'standard_tournament') as EventTemplate
+    const eventCategory = normalizeEventCategory(
+      eventTemplate,
+      getString(formData, 'event_category'),
+    )
+    const formatType = (getString(formData, 'format_type') || 'individual_stroke_play') as FormatType
+    const startMode = (getString(formData, 'start_mode') || 'sequential') as StartMode
+    const visibility = getString(formData, 'visibility') || 'public'
+    const scoringFormat = (getString(formData, 'scoring_format') || 'stroke_play') as ScoringFormat
+    const stablefordMode = (getString(formData, 'stableford_mode') || 'standard') as StablefordMode
+    const stablefordModifiedPreset = (getString(formData, 'stableford_modified_preset') || 'club_default') as StablefordModifiedPreset
+    const handicapEnabled = getCheckbox(formData, 'handicap_enabled')
+    const holeCount = Number(getString(formData, 'hole_count') || '18')
+    const unlimitedRoundsAllowed = getCheckbox(formData, 'unlimited_rounds_allowed')
+    const bestRoundsCount = getNumberOrNull(getString(formData, 'best_rounds_count'))
+    const maxActivePlayersRaw = getString(formData, 'max_active_players')
+    const maxActivePlayers = maxActivePlayersRaw ? Number(maxActivePlayersRaw) : 144
+    const isRecurring = getCheckbox(formData, 'is_recurring')
+    const recurrenceRule = isRecurring ? getString(formData, 'recurrence_rule') || null : null
+    const inviteCodeActive = getCheckbox(formData, 'invite_code_active')
+    const allowDirectAdd = getCheckbox(formData, 'allow_direct_add')
+    const roundAcceptanceRule =
+      getString(formData, 'round_acceptance_rule') || defaultRoundAcceptanceForFormat(formatType)
+    const liveScoringMode = getString(formData, 'live_scoring_mode') || 'hole_by_hole_live'
+    const leaderboardVisibility = getString(formData, 'leaderboard_visibility') || 'participants_only'
+    const birdiePotEnabled = getCheckbox(formData, 'birdie_pot_enabled')
+    const birdiePotShareMode = birdiePotEnabled
+      ? getString(formData, 'birdie_pot_share_mode') || 'single_share'
+      : 'single_share'
+    const birdiePotAmountRaw = getString(formData, 'birdie_pot_amount')
+    const birdiePotAmount = birdiePotEnabled
+      ? birdiePotAmountRaw
+        ? Number(birdiePotAmountRaw)
+        : 0
       : 0
-    : 0
-  const defaultPayoutMode = getString(formData, 'default_payout_mode') || 'pay_weekly'
-  const confirmationRule = legacyConfirmationFromRoundAcceptance(roundAcceptanceRule)
-  const builderTeams = parseBuilderJson<BuilderTeam[]>(getString(formData, 'builder_teams'), [])
-  const builderPairings = parseBuilderJson<BuilderPairing[]>(getString(formData, 'builder_pairings'), [])
-  const specialHoleRules = parseBuilderJson<SpecialHoleRuleDraft[]>(getString(formData, 'special_hole_rules'), [])
+    const defaultPayoutMode = getString(formData, 'default_payout_mode') || 'pay_weekly'
+    const confirmationRule = legacyConfirmationFromRoundAcceptance(roundAcceptanceRule)
+    const builderTeams = parseBuilderJson<BuilderTeam[]>(getString(formData, 'builder_teams'), [])
+    const builderPairings = parseBuilderJson<BuilderPairing[]>(getString(formData, 'builder_pairings'), [])
+    const specialHoleRules = parseBuilderJson<SpecialHoleRuleDraft[]>(getString(formData, 'special_hole_rules'), [])
 
-  if (!name) throw new Error('Tournament name is required.')
-  if (!startDate) throw new Error('Start date is required.')
-  if (!endDate) throw new Error('End date is required.')
-  if (!EVENT_TEMPLATES.includes(eventTemplate)) throw new Error('Invalid event template.')
-  if (!START_MODES.includes(startMode)) throw new Error('Invalid start mode.')
-  if (!SCORING_FORMATS.includes(scoringFormat)) throw new Error('Invalid scoring format.')
-  if (!LEGACY_STABLEFORD_MODES.includes(stablefordMode)) throw new Error('Invalid Stableford mode.')
-  if (!STABLEFORD_MODIFIED_PRESETS.includes(stablefordModifiedPreset)) {
-    throw new Error('Invalid Modified Stableford preset.')
-  }
-  if (!Number.isInteger(holeCount) || holeCount < 1 || holeCount > 18) {
-    throw new Error('Hole count must be between 1 and 18.')
-  }
-  if (bestRoundsCount !== null && !Number.isInteger(bestRoundsCount)) {
-    throw new Error('Best rounds count must be a whole number.')
-  }
-  if (bestRoundsCount !== null && bestRoundsCount < 1) {
-    throw new Error('Best rounds count must be at least 1.')
-  }
-  if (!Number.isFinite(maxActivePlayers) || maxActivePlayers < 4 || maxActivePlayers > 144) {
-    throw new Error('Max active players must be between 4 and 144.')
-  }
-  if (birdiePotEnabled && (!Number.isFinite(birdiePotAmount) || birdiePotAmount <= 0)) {
-    throw new Error('Birdie Pot amount must be greater than zero when enabled.')
-  }
-
-  const normalizedTeams = builderTeams
-    .map((team) => ({
-      id: String(team.id ?? '').trim(),
-      name: String(team.name ?? '').trim(),
-      startingHole: getNumberOrNull(String(team.startingHole ?? '')),
-    }))
-    .filter((team) => team.id && team.name)
-
-  if (normalizedTeams.some((team) => !isValidStartingHole(team.startingHole))) {
-    throw new Error('Team starting holes must be between 1 and 18.')
-  }
-
-  const normalizedPairings = builderPairings
-    .map((pairing) => ({
-      id: String(pairing.id ?? '').trim(),
-      name: String(pairing.name ?? '').trim() || null,
-      teamAId: String(pairing.teamAId ?? '').trim(),
-      teamBId: String(pairing.teamBId ?? '').trim(),
-      startingHole: getNumberOrNull(String(pairing.startingHole ?? '')),
-    }))
-    .filter((pairing) => pairing.teamAId && pairing.teamBId && pairing.teamAId !== pairing.teamBId)
-
-  if (normalizedPairings.some((pairing) => !isValidStartingHole(pairing.startingHole))) {
-    throw new Error('Pairing starting holes must be between 1 and 18.')
-  }
-
-  if (formatType === 'scramble' && normalizedTeams.length === 0) {
-    throw new Error('Scramble tournaments need at least one team in Team Setup.')
-  }
-
-  if (formatType === 'ironman_team_scramble') {
-    if (normalizedTeams.length < 2) {
-      throw new Error('Ironman tournaments need at least two teams in Team Setup.')
+    if (!name) throw new Error('Tournament name is required.')
+    if (!startDate) throw new Error('Start date is required.')
+    if (!endDate) throw new Error('End date is required.')
+    if (new Date(startDate).getTime() > new Date(endDate).getTime()) {
+      throw new Error('End date must be the same as or after the start date.')
     }
-    if (normalizedPairings.length === 0) {
-      throw new Error('Ironman tournaments need at least one pairing in Team Setup.')
+    if (!EVENT_TEMPLATES.includes(eventTemplate)) throw new Error('Invalid event template.')
+    if (!START_MODES.includes(startMode)) throw new Error('Invalid start mode.')
+    if (!SCORING_FORMATS.includes(scoringFormat)) throw new Error('Invalid scoring format.')
+    if (!['individual_stroke_play', 'scramble', 'ironman_team_scramble', 'singles_match_play', 'match_play_bracket'].includes(formatType)) {
+      throw new Error('Invalid tournament format.')
     }
-  }
+    if (!LEGACY_STABLEFORD_MODES.includes(stablefordMode)) throw new Error('Invalid Stableford mode.')
+    if (!STABLEFORD_MODIFIED_PRESETS.includes(stablefordModifiedPreset)) {
+      throw new Error('Invalid Modified Stableford preset.')
+    }
+    if (!Number.isInteger(holeCount) || holeCount < 1 || holeCount > 18) {
+      throw new Error('Hole count must be between 1 and 18.')
+    }
+    if (bestRoundsCount !== null && !Number.isInteger(bestRoundsCount)) {
+      throw new Error('Best rounds count must be a whole number.')
+    }
+    if (bestRoundsCount !== null && bestRoundsCount < 1) {
+      throw new Error('Best rounds count must be at least 1.')
+    }
+    if (!Number.isFinite(maxActivePlayers) || maxActivePlayers < 2) {
+      throw new Error('This tournament needs at least 2 players.')
+    }
+    if (maxActivePlayers > 144) {
+      throw new Error('Max active players must be 144 or fewer.')
+    }
+    if (birdiePotEnabled && (!Number.isFinite(birdiePotAmount) || birdiePotAmount <= 0)) {
+      throw new Error('Birdie Pot amount must be greater than zero when enabled.')
+    }
 
-  const normalizedSpecialHoleRules = normalizeSpecialHoleRulesForTemplate(eventTemplate, specialHoleRules)
-    .map((rule) => ({
-      holeNumber: Number(rule.holeNumber),
-      mustHoleOut: !!rule.mustHoleOut,
-      trackStrokeTally: !!rule.trackStrokeTally,
-    }))
-    .filter((rule) => rule.mustHoleOut || rule.trackStrokeTally)
+    const normalizedTeams = builderTeams
+      .map((team) => ({
+        id: String(team.id ?? '').trim(),
+        name: String(team.name ?? '').trim(),
+        startingHole: getNumberOrNull(String(team.startingHole ?? '')),
+      }))
+      .filter((team) => team.id && team.name)
 
-  if (normalizedSpecialHoleRules.some((rule) => !Number.isInteger(rule.holeNumber) || rule.holeNumber < 1 || rule.holeNumber > 18)) {
-    throw new Error('Special hole rules must target holes between 1 and 18.')
-  }
+    if (normalizedTeams.some((team) => !isValidStartingHole(team.startingHole))) {
+      throw new Error('Team starting holes must be between 1 and 18.')
+    }
 
-  const uniqueRuleHoles = new Set(normalizedSpecialHoleRules.map((rule) => rule.holeNumber))
-  if (uniqueRuleHoles.size !== normalizedSpecialHoleRules.length) {
-    throw new Error('Only one special rule entry is allowed per hole.')
-  }
+    const normalizedPairings = builderPairings
+      .map((pairing) => ({
+        id: String(pairing.id ?? '').trim(),
+        name: String(pairing.name ?? '').trim() || null,
+        teamAId: String(pairing.teamAId ?? '').trim(),
+        teamBId: String(pairing.teamBId ?? '').trim(),
+        startingHole: getNumberOrNull(String(pairing.startingHole ?? '')),
+      }))
+      .filter((pairing) => pairing.teamAId && pairing.teamBId && pairing.teamAId !== pairing.teamBId)
 
-  const tournament = await insertTournament(
-    supabase,
-    {
+    if (normalizedPairings.some((pairing) => !isValidStartingHole(pairing.startingHole))) {
+      throw new Error('Pairing starting holes must be between 1 and 18.')
+    }
+
+    if (formatType === 'scramble' && normalizedTeams.length === 0) {
+      throw new Error('Scramble tournaments need at least one team in Team Setup.')
+    }
+
+    if (formatType === 'ironman_team_scramble') {
+      if (normalizedTeams.length < 2) {
+        throw new Error('Ironman tournaments need at least two teams in Team Setup.')
+      }
+      if (normalizedPairings.length === 0) {
+        throw new Error('Ironman tournaments need at least one pairing in Team Setup.')
+      }
+    }
+
+    const normalizedSpecialHoleRules = normalizeSpecialHoleRulesForTemplate(eventTemplate, specialHoleRules)
+      .map((rule) => ({
+        holeNumber: Number(rule.holeNumber),
+        mustHoleOut: !!rule.mustHoleOut,
+        trackStrokeTally: !!rule.trackStrokeTally,
+      }))
+      .filter((rule) => rule.mustHoleOut || rule.trackStrokeTally)
+
+    if (normalizedSpecialHoleRules.some((rule) => !Number.isInteger(rule.holeNumber) || rule.holeNumber < 1 || rule.holeNumber > 18)) {
+      throw new Error('Special hole rules must target holes between 1 and 18.')
+    }
+
+    const uniqueRuleHoles = new Set(normalizedSpecialHoleRules.map((rule) => rule.holeNumber))
+    if (uniqueRuleHoles.size !== normalizedSpecialHoleRules.length) {
+      throw new Error('Only one special rule entry is allowed per hole.')
+    }
+
+    const tournament = await insertTournament(
+      supabase,
+      {
       // Net Stableford is the v1 handicap-aware mode, so keep handicap on automatically.
       handicap_enabled: scoringFormat === 'stableford' && stablefordMode === 'net' ? true : handicapEnabled,
       reveal_special_hole_tallies_after_event: eventTemplate === 'stableford_7_day',
@@ -390,26 +432,48 @@ export async function createTournamentAction(formData: FormData) {
       skins_enabled: false,
       carry_balances_enabled: false,
       default_payout_mode: defaultPayoutMode,
-    },
-  )
+      },
+    )
 
-  if (formatType === 'scramble' || formatType === 'ironman_team_scramble') {
-    const teamIdMap = new Map<string, string>()
+    if (formatType === 'scramble' || formatType === 'ironman_team_scramble') {
+      const teamIdMap = new Map<string, string>()
 
-    for (const team of normalizedTeams) {
-      const createdTeam = await insertTeam(supabase, tournament.id, team)
-      teamIdMap.set(team.id, createdTeam.id)
-    }
+      for (const team of normalizedTeams) {
+        const createdTeam = await insertTeam(supabase, tournament.id, team)
+        teamIdMap.set(team.id, createdTeam.id)
+      }
 
-    if (formatType === 'ironman_team_scramble') {
-      for (const pairing of normalizedPairings) {
-        await insertPairing(supabase, tournament.id, pairing, teamIdMap)
+      if (formatType === 'ironman_team_scramble') {
+        for (const pairing of normalizedPairings) {
+          await insertPairing(supabase, tournament.id, pairing, teamIdMap)
+        }
       }
     }
+
+    await replaceTournamentSpecialHoleRules(supabase, tournament.id, normalizedSpecialHoleRules)
+    await upsertBirdiePotAddOn(supabase, tournament.id, {
+      enabled: birdiePotEnabled,
+      buyInAmount: birdiePotEnabled ? birdiePotAmount : null,
+    })
+
+    console.info('[tournament-create-result]', {
+      id: tournament.id,
+      name,
+      format: formatType,
+      status,
+      startDate,
+      endDate,
+      maxActivePlayers,
+    })
+
+    revalidatePath('/dashboard')
+    revalidatePath('/tournaments')
+    revalidatePath('/tournaments/calendar')
+    redirect('/tournaments?notice=Tournament created.')
+  } catch (error) {
+    if (isRedirectError(error)) throw error
+    const message = getFriendlyAdminErrorMessage(error, 'We could not create the tournament. Please review the form and try again.')
+    console.error('[admin-create-tournament]', error)
+    redirect(`/tournaments/new?error=${encodeURIComponent(message)}`)
   }
-
-  await replaceTournamentSpecialHoleRules(supabase, tournament.id, normalizedSpecialHoleRules)
-
-  revalidatePath('/tournaments')
-  redirect(`/tournaments/${tournament.id}`)
 }

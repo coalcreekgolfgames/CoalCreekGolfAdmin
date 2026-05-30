@@ -1,10 +1,16 @@
 'use client'
 
+import Link from 'next/link'
 import { useMemo, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react'
 import { createTournamentAction } from '@/app/tournaments/new/actions'
+import {
+  formatTournamentFormat,
+  isMatchPlayTournamentFormat,
+  type AdminTournamentFormatType,
+} from '@/lib/tournamentFormats'
 
 type EventTemplate = 'standard_tournament' | 'mens_night' | 'ladies_night' | 'mixed_night' | 'league_night' | 'stableford_7_day'
-type FormatType = 'individual_stroke_play' | 'scramble' | 'ironman_team_scramble'
+type FormatType = AdminTournamentFormatType
 type ScoringFormat = 'stroke_play' | 'stableford'
 type StablefordMode = 'standard' | 'net' | 'modified'
 type StablefordModifiedPreset = 'club_default'
@@ -95,7 +101,7 @@ const TEMPLATES: Record<EventTemplate, TemplateConfig> = {
   stableford_7_day: { label: '7-Day Stableford', badge: 'Stableford', description: 'Scaffold for a week-long Stableford event with best-round tracking and a special hole rule.', defaults: { visibility: 'public', recurring: false, playerCount: '144', startMode: 'sequential', liveScoringMode: 'round_end_only', leaderboardVisibility: 'tournament_public', birdiePotEnabled: false, birdiePotAmount: '5', format: 'individual_stroke_play', roundAcceptanceRule: 'scorekeeper_final', scoringFormat: 'stableford', stablefordMode: 'standard', handicapEnabled: false, holeCount: '18', unlimitedRoundsAllowed: true, bestRoundsCount: '4', specialHoleRules: [{ holeNumber: 6, mustHoleOut: true, trackStrokeTally: true }] } },
 }
 
-const prettyFormat = (v: FormatType) => v === 'scramble' ? 'Scramble' : v === 'ironman_team_scramble' ? 'Ironman Team Scramble' : 'Individual Stroke Play'
+const prettyFormat = (v: FormatType) => formatTournamentFormat(v)
 const prettyScoringFormat = (v: ScoringFormat) => v === 'stableford' ? 'Stableford' : 'Stroke Play'
 const prettyStablefordMode = (v: StablefordMode) => v === 'net' ? 'Net' : v === 'modified' ? 'Modified' : 'Standard'
 const prettyModifiedStablefordPreset = (v: StablefordModifiedPreset) => v === 'club_default' ? 'Default preset: Albatross 4, Eagle 3, Birdie 2, Par 1, Bogey 0, More than bogey -1' : v
@@ -243,9 +249,10 @@ export function TournamentForm() {
   const stepIndex = STEPS.indexOf(step)
   const calendarDays = buildCalendarDays(calendarMonth)
   const dayInfo = bookingSummary(selectedDay)
-  const teamFormat = answers.format !== 'individual_stroke_play'
+  const teamFormat = answers.format === 'scramble' || answers.format === 'ironman_team_scramble'
+  const matchPlayFormat = isMatchPlayTournamentFormat(answers.format)
   const submitDisabled = isSubmitting || isPending
-  const canContinueBasics = Boolean(answers.name.trim() && answers.startDate && (answers.dateMode === 'single_day' || answers.endDate) && Number(answers.playerCount) >= 4 && Number(answers.playerCount) <= 144)
+  const canContinueBasics = Boolean(answers.name.trim() && answers.startDate && (answers.dateMode === 'single_day' || answers.endDate) && Number(answers.playerCount) >= 2 && Number(answers.playerCount) <= 144)
   const canContinueSetup = useMemo(() => {
     if (answers.format === 'scramble') return answers.teams.some((team) => team.name.trim())
     if (answers.format === 'ironman_team_scramble') return answers.teams.filter((team) => team.name.trim()).length >= 2 && answers.pairings.some((pairing) => pairing.teamAId && pairing.teamBId && pairing.teamAId !== pairing.teamBId)
@@ -267,7 +274,14 @@ export function TournamentForm() {
 
   const setPatch = (patch: Partial<Answers>) => setAnswers((current) => ({ ...current, ...patch }))
   const applyTemplate = (template: EventTemplate) => setAnswers((current) => applyTemplateDefaults(current, template))
-  const chooseFormat = (format: FormatType) => setAnswers((current) => ({ ...current, format, roundAcceptanceRule: defaultAcceptance(format), ...normalizeSetup(format, current.teams, current.pairings) }))
+  const chooseFormat = (format: FormatType) => setAnswers((current) => ({
+    ...current,
+    format,
+    roundAcceptanceRule: defaultAcceptance(format),
+    scoringFormat: format === 'singles_match_play' || format === 'match_play_bracket' ? 'stroke_play' : current.scoringFormat,
+    handicapEnabled: format === 'singles_match_play' || format === 'match_play_bracket' ? true : current.handicapEnabled,
+    ...normalizeSetup(format, current.teams, current.pairings),
+  }))
   const setSpecialHoleRule = (holeNumber: number, patch: Partial<SpecialHoleRuleDraft>) => {
     setAnswers((current) => {
       const lockedRules = lockedSpecialHoleRules(current.template)
@@ -375,7 +389,7 @@ export function TournamentForm() {
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <div><label className="text-sm font-bold text-[#18341D]">Tournament Name</label><input value={answers.name} onChange={(e) => setPatch({ name: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div>
-                <div><label className="text-sm font-bold text-[#18341D]">Expected Players</label><input type="number" min="4" max="144" value={answers.playerCount} onChange={(e) => setPatch({ playerCount: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div>
+                <div><label className="text-sm font-bold text-[#18341D]">Expected Players</label><input type="number" min="2" max="144" value={answers.playerCount} onChange={(e) => setPatch({ playerCount: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div>
               </div>
               <div><label className="text-sm font-bold text-[#18341D]">Description</label><textarea rows={4} value={answers.description} onChange={(e) => setPatch({ description: e.target.value })} className="mt-2 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 py-3 text-[#18341D]" /></div>
               <div className="grid gap-4 md:grid-cols-2">
@@ -400,6 +414,8 @@ export function TournamentForm() {
                 <Card active={answers.format === 'individual_stroke_play'} onClick={() => chooseFormat('individual_stroke_play')} title="Individual Stroke Play" description="Standard player-based event." />
                 <Card active={answers.format === 'scramble'} onClick={() => chooseFormat('scramble')} title="Scramble" description="Team creation and assigned starting holes." />
                 <Card active={answers.format === 'ironman_team_scramble'} onClick={() => chooseFormat('ironman_team_scramble')} title="Ironman Team Scramble" description="Teams, pairings, and manual matchup edits." />
+                <Card active={answers.format === 'singles_match_play'} onClick={() => chooseFormat('singles_match_play')} title="Singles Match Play" description="Head-to-head net match play using handicaps." />
+                <Card active={answers.format === 'match_play_bracket'} onClick={() => chooseFormat('match_play_bracket')} title="Match Play Bracket" description="Seeded bracket using handicapped match play." />
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <Card title="Round Acceptance" description={prettyAcceptance(answers.roundAcceptanceRule)}><div className="mt-4 flex flex-wrap gap-2">{(answers.format === 'ironman_team_scramble' ? ['cross_card_compare'] : answers.format === 'scramble' ? ['scorekeeper_final'] : ['scorekeeper_final', 'one_other_app_user_confirms', 'majority_app_users', 'admin_finalizes', 'all_app_users_confirm']).map((value) => <button key={value} type="button" onClick={() => setPatch({ roundAcceptanceRule: value as RoundAcceptanceRule })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.roundAcceptanceRule === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>{prettyAcceptance(value as RoundAcceptanceRule)}</button>)}</div></Card>
@@ -411,13 +427,23 @@ export function TournamentForm() {
               </div>
               <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
                 <div className="text-lg font-black text-[#18341D]">Scoring Format</div>
-                <div className="mt-2 text-sm leading-6 text-[#666B63]">Stableford is modeled separately from team format so the event can still use the individual tournament flow.</div>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {(['stroke_play', 'stableford'] as ScoringFormat[]).map((value) => (
-                    <button key={value} type="button" onClick={() => setPatch({ scoringFormat: value })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.scoringFormat === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>{prettyScoringFormat(value)}</button>
-                  ))}
+                <div className="mt-2 text-sm leading-6 text-[#666B63]">
+                  {matchPlayFormat
+                    ? 'Match Play setup is managed in the mobile app for now. Net with Handicap Difference is the default scoring behavior for match-play events.'
+                    : 'Stableford is modeled separately from team format so the event can still use the individual tournament flow.'}
                 </div>
-                {answers.scoringFormat === 'stableford' ? (
+                {!matchPlayFormat ? (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {(['stroke_play', 'stableford'] as ScoringFormat[]).map((value) => (
+                      <button key={value} type="button" onClick={() => setPatch({ scoringFormat: value })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.scoringFormat === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>{prettyScoringFormat(value)}</button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-4 rounded-2xl border border-[#D7D0C2] bg-[#FFF8EA] p-4 text-sm font-semibold text-[#18341D]">
+                    Match Play setup is managed in the mobile app for now.
+                  </div>
+                )}
+                {answers.scoringFormat === 'stableford' && !matchPlayFormat ? (
                   <div className="mt-5 grid gap-4 md:grid-cols-2">
                     <div>
                       <label className="text-sm font-bold text-[#18341D]">Stableford Mode</label>
@@ -473,7 +499,7 @@ export function TournamentForm() {
                   </div>
                 ) : null}
               </div>
-              {answers.scoringFormat === 'stableford' ? (
+              {answers.scoringFormat === 'stableford' && !matchPlayFormat ? (
                 <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
                   <div className="text-lg font-black text-[#18341D]">Special Hole Rules</div>
                   {answers.template === 'stableford_7_day' ? (
@@ -530,7 +556,7 @@ export function TournamentForm() {
           {step === 'setup' ? (
             <div className="space-y-8">
               <div><div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Step 4</div><h2 className="mt-3 text-3xl font-black text-[#18341D]">Team / Pairing Setup</h2></div>
-              {!teamFormat ? <Card title="No Team Setup Needed" description="Individual stroke play keeps this step so the builder structure stays consistent for future templates." /> : null}
+              {!teamFormat ? <Card title="No Team Setup Needed" description={matchPlayFormat ? 'Match Play events do not use the team and pairing builder in this admin flow.' : 'Individual stroke play keeps this step so the builder structure stays consistent for future templates.'} /> : null}
               {teamFormat ? <div className="space-y-4"><div className="flex items-center justify-between gap-3"><div className="text-xl font-black text-[#18341D]">Teams</div><button type="button" onClick={addTeam} className="rounded-2xl border border-[#CFC6B7] bg-white px-4 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Add Team</button></div>{answers.teams.map((team, idx) => <div key={team.id} className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm"><div className="mb-4 flex items-center justify-between gap-3"><div className="text-lg font-black text-[#18341D]">Team {idx + 1}</div><button type="button" onClick={() => removeTeam(team.id)} className="rounded-xl border border-[#E0D3C7] px-3 py-2 text-sm font-semibold text-[#7A241A] hover:bg-[#FFF1EF]">Remove</button></div><div className="grid gap-4 md:grid-cols-2"><div><label className="text-sm font-bold text-[#18341D]">Team Name</label><input value={team.name} onChange={(e) => updateTeam(team.id, { name: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div><div><label className="text-sm font-bold text-[#18341D]">{answers.startMode === 'shotgun_start' ? 'Assigned Starting Hole' : 'Default Start Hole'}</label><select value={team.startingHole} onChange={(e) => updateTeam(team.id, { startingHole: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">{HOLES.map((hole) => <option key={hole} value={hole}>Hole {hole}</option>)}</select></div></div></div>)}</div> : null}
               {answers.format === 'ironman_team_scramble' ? <div className="space-y-4"><div className="flex items-center justify-between gap-3"><div className="text-xl font-black text-[#18341D]">Pairings</div><button type="button" onClick={addPairing} className="rounded-2xl border border-[#CFC6B7] bg-white px-4 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Add Pairing</button></div>{answers.pairings.map((pairing, idx) => <div key={pairing.id} className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm"><div className="mb-4 flex items-center justify-between gap-3"><div className="text-lg font-black text-[#18341D]">Pairing {idx + 1}</div><button type="button" onClick={() => removePairing(pairing.id)} className="rounded-xl border border-[#E0D3C7] px-3 py-2 text-sm font-semibold text-[#7A241A] hover:bg-[#FFF1EF]">Remove</button></div><div className="grid gap-4 md:grid-cols-2"><div><label className="text-sm font-bold text-[#18341D]">Pairing Label</label><input value={pairing.name} onChange={(e) => updatePairing(pairing.id, { name: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div><div><label className="text-sm font-bold text-[#18341D]">{answers.startMode === 'shotgun_start' ? 'Assigned Starting Hole' : 'Default Start Hole'}</label><select value={pairing.startingHole} onChange={(e) => updatePairing(pairing.id, { startingHole: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">{HOLES.map((hole) => <option key={hole} value={hole}>Hole {hole}</option>)}</select></div></div><div className="mt-4 grid gap-4 md:grid-cols-2"><div><label className="text-sm font-bold text-[#18341D]">Team A</label><select value={pairing.teamAId} onChange={(e) => updatePairing(pairing.id, { teamAId: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="">Choose team</option>{answers.teams.map((team) => <option key={team.id} value={team.id}>{team.name || 'Unnamed team'}</option>)}</select></div><div><label className="text-sm font-bold text-[#18341D]">Team B</label><select value={pairing.teamBId} onChange={(e) => updatePairing(pairing.id, { teamBId: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="">Choose team</option>{answers.teams.map((team) => <option key={team.id} value={team.id}>{team.name || 'Unnamed team'}</option>)}</select></div></div></div>)}</div> : null}
             </div>
@@ -548,6 +574,9 @@ export function TournamentForm() {
           <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7DFD1] pt-6">
             <div className="text-sm font-semibold text-[#5F655C]">Step {stepIndex + 1} of {STEPS.length}</div>
             <div className="flex flex-wrap gap-3">
+              <Link href="/tournaments" className="rounded-2xl border border-[#CFC6B7] bg-white px-5 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">
+                Cancel
+              </Link>
               <button type="button" onClick={() => { setAnswers(initialAnswers()); setStep('basics') }} className="rounded-2xl border border-[#CFC6B7] bg-white px-5 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Reset</button>
               {stepIndex > 0 ? <button type="button" onClick={() => setStep(STEPS[stepIndex - 1])} className="rounded-2xl border border-[#CFC6B7] bg-white px-5 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Back</button> : null}
               {step !== 'review' ? <button type="button" onClick={() => setStep(STEPS[stepIndex + 1])} disabled={(step === 'basics' && !canContinueBasics) || (step === 'setup' && !canContinueSetup)} className={`rounded-2xl px-5 py-3 font-semibold text-white shadow-lg ${(step === 'basics' && !canContinueBasics) || (step === 'setup' && !canContinueSetup) ? 'cursor-not-allowed bg-[#97A297]' : 'bg-[#18341D] hover:bg-[#224828]'}`}>Next</button> : <button type="button" onClick={submitTournament} disabled={submitDisabled} className={`rounded-2xl px-5 py-3 font-semibold text-white shadow-lg ${submitDisabled ? 'cursor-not-allowed bg-[#97A297]' : 'bg-[#18341D] hover:bg-[#224828]'}`}>{submitDisabled ? 'Creating...' : 'Create Tournament'}</button>}

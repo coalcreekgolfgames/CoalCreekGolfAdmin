@@ -2,14 +2,17 @@ import './globals.css'
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
-  title: 'Golf Tournament Admin',
-  description: 'Tournament owner portal',
+  title: {
+    default: 'Coal Creek Admin',
+    template: '%s | Coal Creek Admin',
+  },
+  description: 'Tournament, round, player, and scoring management for Coal Creek Yardage Book.',
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body className="cc-admin-body">{children}</body>
     </html>
   )
 }

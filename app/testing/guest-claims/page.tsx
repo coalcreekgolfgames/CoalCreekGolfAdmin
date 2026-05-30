@@ -2,12 +2,15 @@ import { AdminShell } from '@/components/AdminShell'
 import { AdminCard } from '@/components/AdminCard'
 import { findGuestClaimCandidates } from '@/lib/queries/groups'
 import { requireAdmin } from '@/lib/auth/require-admin'
+import { adminTestingEnabled } from '@/lib/admin/testing'
+import { notFound } from 'next/navigation'
 
 export default async function TestingGuestClaimsPage({
   searchParams,
 }: {
   searchParams: Promise<{ first?: string; last?: string }>
 }) {
+  if (!adminTestingEnabled()) notFound()
   await requireAdmin()
   const { first = '', last = '' } = await searchParams
 
