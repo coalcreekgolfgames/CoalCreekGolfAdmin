@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { AdminCard } from '@/components/AdminCard'
 import { AdminButton } from '@/components/AdminButton'
@@ -60,6 +60,8 @@ type Props = {
   view: string
   rosterTab?: string
   showNav?: boolean
+  playersAddOnly?: boolean
+  hidePlayerManagementTools?: boolean
   initialOpenAddOnType?: TournamentAddOnType | null
   initialOpenAddOnPanel?: 'setup' | 'winner' | 'eligible' | null
 }
@@ -1262,6 +1264,8 @@ function SignedUpPlayers({
   availableProfilesError,
   availableProfilesSource,
   rosterTab,
+  addOnly = false,
+  hidePlayerManagementTools = false,
 }: {
   tournament: any
   roster: any[]
@@ -1271,6 +1275,8 @@ function SignedUpPlayers({
   availableProfilesError?: string | null
   availableProfilesSource?: string | null
   rosterTab?: string
+  addOnly?: boolean
+  hidePlayerManagementTools?: boolean
 }) {
   const assignFormId = `assign-selected-${tournament.id}`
   const activeRoster = roster.filter((player: any) => player.is_active)
@@ -1280,14 +1286,19 @@ function SignedUpPlayers({
   const visibleRoster = selectedRosterTab === 'assigned' ? assignedRoster : unassignedRoster
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
   const [detailPlayer, setDetailPlayer] = useState<any | null>(null)
+  const [addExistingPlayerError, setAddExistingPlayerError] = useState<string | null>(null)
+  const selectedUserIdSet = useMemo(() => new Set(selectedUserIds), [selectedUserIds])
+  const selectedVisibleCount = visibleRoster.filter((player: any) => selectedUserIdSet.has(player.user_id)).length
+  const rosterByUserId = useMemo(() => new Map(roster.map((player: any) => [player.user_id, player])), [roster])
+  const activeRosterUserIds = useMemo(
+    () => new Set(activeRoster.map((player: any) => String(player.user_id ?? '').trim()).filter(Boolean)),
+    [activeRoster],
+  )
   const availableProfileOptions = availableProfiles.map((profile: any) => ({
     id: profile.id,
     label: playerName(profile),
     searchText: profile.email ?? '',
   }))
-  const selectedUserIdSet = useMemo(() => new Set(selectedUserIds), [selectedUserIds])
-  const selectedVisibleCount = visibleRoster.filter((player: any) => selectedUserIdSet.has(player.user_id)).length
-  const rosterByUserId = useMemo(() => new Map(roster.map((player: any) => [player.user_id, player])), [roster])
   const teeTimeGroups = useMemo(
     () => playGroups.map((group: any) => ({
       ...group,
@@ -1322,17 +1333,36 @@ function SignedUpPlayers({
     setSelectedUserIds(Array.from(new Set(userIds)))
   }
 
+  function handleAddExistingPlayerSubmit(event: FormEvent<HTMLFormElement>) {
+    const formData = new FormData(event.currentTarget)
+    const selectedPlayerId = String(formData.get('user_id') ?? '').trim()
+
+    if (!selectedPlayerId) {
+      event.preventDefault()
+      setAddExistingPlayerError('Please choose a player first.')
+      return
+    }
+
+    if (activeRosterUserIds.has(selectedPlayerId)) {
+      event.preventDefault()
+      setAddExistingPlayerError('That player is already in this tournament.')
+      return
+    }
+
+    setAddExistingPlayerError(null)
+  }
+
   return (
     <div className="space-y-5">
       <AdminCard className="min-w-0 p-4 lg:p-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
+        {!addOnly ? <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Signed Up Players</div>
             <div className="mt-1 text-xl font-black text-[#18341D]">Roster and assignment status</div>
           </div>
           <div className="rounded-full bg-white px-3 py-1.5 text-xs font-bold text-[#18341D] shadow-sm">{activeRoster.length} active</div>
-        </div>
-        <div className="mb-4 flex flex-wrap gap-2">
+        </div> : null}
+        {!addOnly ? <div className="mb-4 flex flex-wrap gap-2">
           <Link
             href={`/tournaments/${tournament.id}?view=players&roster_tab=assigned`}
             className={`rounded-xl px-3 py-2 text-xs font-semibold shadow-sm ${
@@ -1349,16 +1379,16 @@ function SignedUpPlayers({
           >
             Not Assigned Players ({unassignedRoster.length})
           </Link>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-[#F6F1E8] px-3 py-2 text-xs">
+        </div> : null}
+        {!addOnly ? <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-[#F6F1E8] px-3 py-2 text-xs">
           <span className="font-bold text-[#18341D]">Selected: {selectedUserIds.length}</span>
           <button type="button" onClick={() => replaceSelection(visibleRoster.map((player: any) => player.user_id))} className="rounded-lg border border-[#CFC6B7] bg-white px-2 py-1 font-semibold text-[#18341D]">Select All Visible</button>
           <button type="button" onClick={() => replaceSelection(assignedRoster.map((player: any) => player.user_id))} className="rounded-lg border border-[#CFC6B7] bg-white px-2 py-1 font-semibold text-[#18341D]">Select All Assigned</button>
           <button type="button" onClick={() => replaceSelection(unassignedRoster.map((player: any) => player.user_id))} className="rounded-lg border border-[#CFC6B7] bg-white px-2 py-1 font-semibold text-[#18341D]">Select All Not Assigned</button>
           <button type="button" onClick={() => setSelectedUserIds([])} className="rounded-lg border border-[#CFC6B7] bg-white px-2 py-1 font-semibold text-[#18341D]">Clear</button>
           <span className="text-[#5F655C]">Visible selected: {selectedVisibleCount}</span>
-        </div>
-        <div className="grid gap-2">
+        </div> : null}
+        {!addOnly ? <div className="grid gap-2">
           {tournament.format_type === 'individual_stroke_play' && selectedRosterTab === 'assigned' ? (
             <>
               {teeTimeGroups.map((group: any) => (
@@ -1402,16 +1432,16 @@ function SignedUpPlayers({
               {selectedRosterTab === 'assigned' ? 'No assigned players yet.' : 'No unassigned players right now.'}
             </div>
           ) : null}
-        </div>
+        </div> : null}
 
-        <div className="mt-5 grid items-start gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,520px)_minmax(0,520px)] xl:justify-start">
+        <div className={`${addOnly ? '' : 'mt-5'} grid items-start gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,520px)_minmax(0,520px)] xl:justify-start`}>
           <section className="h-fit rounded-2xl border border-[#E1D9CA] bg-white px-4 py-4 shadow-sm">
             <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Add Existing Player</div>
-            <form action={addPlayerToTournamentAction} className="mt-4 grid gap-3">
+            <form action={addPlayerToTournamentAction} onSubmit={handleAddExistingPlayerSubmit} className="mt-4 grid gap-3">
               <input type="hidden" name="tournament_id" value={tournament.id} />
               <ReturnViewInput view="players" />
               <div className="rounded-2xl bg-[#F4EFE6] px-3 py-2 text-xs font-semibold text-[#5F655C]">
-                Available players: {availableProfiles.length}. Source: {availableProfilesSource ?? 'unknown'}
+                Player directory: {availableProfiles.length}. Source: {availableProfilesSource ?? 'unknown'}
               </div>
               {availableProfilesError ? (
                 <div className="rounded-2xl border border-[#F2C7C0] bg-[#FFF4F1] px-3 py-2 text-xs font-semibold text-[#8E2C20]">
@@ -1421,10 +1451,15 @@ function SignedUpPlayers({
               <SearchableEntityPicker
                 name="user_id"
                 options={availableProfileOptions}
-                placeholder="Type to search players"
+                placeholder="Search players to add to this tournament"
                 emptyMessage="No players match search."
                 errorMessage={availableProfilesError}
               />
+              {addExistingPlayerError ? (
+                <div className="rounded-2xl border border-[#F2C7C0] bg-[#FFF4F1] px-3 py-2 text-sm font-semibold text-[#8E2C20]">
+                  {addExistingPlayerError}
+                </div>
+              ) : null}
               <AdminButton type="submit">Add Existing Player</AdminButton>
             </form>
           </section>
@@ -1447,7 +1482,7 @@ function SignedUpPlayers({
         </div>
       </AdminCard>
 
-      <AdminCard className="p-4 lg:p-5">
+      {!hidePlayerManagementTools ? <AdminCard className="p-4 lg:p-5">
         <div className="mb-4">
           <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Player Management</div>
           <div className="mt-1 text-xl font-black text-[#18341D]">Roster Tools</div>
@@ -1554,7 +1589,7 @@ function SignedUpPlayers({
         )}
 
         </div>
-      </AdminCard>
+      </AdminCard> : null}
     </div>
   )
 }
@@ -2915,7 +2950,7 @@ function CrossCards({ tournament, playGroups }: { tournament: any; playGroups: a
   )
 }
 
-export function TournamentAdminControlCenter({ data, view, rosterTab = 'assigned', showNav = true, initialOpenAddOnType = null, initialOpenAddOnPanel = null }: Props) {
+export function TournamentAdminControlCenter({ data, view, rosterTab = 'assigned', showNav = true, playersAddOnly = false, hidePlayerManagementTools = false, initialOpenAddOnType = null, initialOpenAddOnPanel = null }: Props) {
   const tournament = data.tournament
   const roster = data.roster ?? []
   const availableProfiles = data.availableProfiles ?? []
@@ -2975,7 +3010,7 @@ export function TournamentAdminControlCenter({ data, view, rosterTab = 'assigned
   if (view === 'basics') content = <Basics tournament={tournament} view={view} deleteMeta={deleteMeta} />
   if (view === 'details') content = <Details tournament={tournament} view={view} />
   if (view === 'scoring') content = <ScoringSetup tournament={tournament} view={view} stablefordSpecialHoleRules={stablefordSpecialHoleRules} />
-  if (view === 'players') content = <SignedUpPlayers tournament={tournament} roster={roster} playGroups={playGroups} eventAddOns={eventAddOns} availableProfiles={availableProfiles} availableProfilesError={availableProfilesError} availableProfilesSource={availableProfilesSource} rosterTab={rosterTab} />
+  if (view === 'players') content = <SignedUpPlayers tournament={tournament} roster={roster} playGroups={playGroups} eventAddOns={eventAddOns} availableProfiles={availableProfiles} availableProfilesError={availableProfilesError} availableProfilesSource={availableProfilesSource} rosterTab={rosterTab} addOnly={playersAddOnly} hidePlayerManagementTools={hidePlayerManagementTools} />
   if (view === 'groups') content = <TeamsAndGroups tournament={tournament} teams={teams} playGroups={playGroups} activeRoster={activeRoster} />
   if (view === 'pairings' && tournament.format_type === 'ironman_team_scramble') content = <Pairings tournament={tournament} pairings={pairings} teams={teams} />
   if (view === 'tee-sheet') content = tournament.format_type === 'individual_stroke_play' ? <IndividualTeeSheet tournament={tournament} playGroups={playGroups} activeRoster={activeRoster} /> : <TeamTeeSheet tournament={tournament} teams={teams} pairings={pairings} />
@@ -2993,4 +3028,3 @@ export function TournamentAdminControlCenter({ data, view, rosterTab = 'assigned
     </div>
   )
 }
-

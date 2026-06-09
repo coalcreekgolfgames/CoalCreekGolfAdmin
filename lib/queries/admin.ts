@@ -926,7 +926,7 @@ function normalizeRyderCupTeam(row: any): RyderCupTeam {
     event_id: typeof row?.event_id === 'string' ? row.event_id : typeof row?.ryder_cup_event_id === 'string' ? row.ryder_cup_event_id : null,
     name: String(row?.name ?? row?.team_name ?? 'Team'),
     team_key: typeof row?.team_key === 'string' ? row.team_key : typeof row?.side === 'string' ? row.side : null,
-    display_order: Number.isFinite(Number(row?.display_order ?? row?.sort_order)) ? Number(row?.display_order ?? row?.sort_order) : null,
+    display_order: Number.isFinite(Number(row?.display_order)) ? Number(row?.display_order) : null,
     created_at: typeof row?.created_at === 'string' ? row.created_at : null,
     updated_at: typeof row?.updated_at === 'string' ? row.updated_at : null,
   }
@@ -936,9 +936,9 @@ function normalizeRyderCupTeamMember(row: any): RyderCupTeamMember {
   return {
     id: String(row?.id ?? ''),
     event_id: typeof row?.event_id === 'string' ? row.event_id : typeof row?.ryder_cup_event_id === 'string' ? row.ryder_cup_event_id : null,
-    team_id: String(row?.team_id ?? ''),
+    team_id: String(row?.team_id ?? row?.ryder_cup_team_id ?? ''),
     tournament_player_id: String(row?.tournament_player_id ?? row?.player_id ?? ''),
-    member_order: Number.isFinite(Number(row?.member_order ?? row?.sort_order)) ? Number(row?.member_order ?? row?.sort_order) : null,
+    member_order: Number.isFinite(Number(row?.member_order)) ? Number(row?.member_order) : null,
     is_active: row?.is_active === false ? false : true,
     created_at: typeof row?.created_at === 'string' ? row.created_at : null,
     updated_at: typeof row?.updated_at === 'string' ? row.updated_at : null,
@@ -951,9 +951,9 @@ function normalizeRyderCupSession(row: any): RyderCupSession {
     tournament_id: typeof row?.tournament_id === 'string' ? row.tournament_id : null,
     event_id: typeof row?.event_id === 'string' ? row.event_id : typeof row?.ryder_cup_event_id === 'string' ? row.ryder_cup_event_id : null,
     name: String(row?.name ?? row?.session_name ?? 'Session'),
-    session_order: Number.isFinite(Number(row?.session_order ?? row?.display_order ?? row?.sort_order)) ? Number(row?.session_order ?? row?.display_order ?? row?.sort_order) : null,
-    match_format: typeof row?.match_format === 'string' ? row.match_format : typeof row?.session_type === 'string' ? row.session_type : null,
-    session_type: typeof row?.session_type === 'string' ? row.session_type : typeof row?.match_format === 'string' ? row.match_format : null,
+    session_order: Number.isFinite(Number(row?.display_order)) ? Number(row?.display_order) : null,
+    match_format: typeof row?.default_match_format === 'string' ? row.default_match_format : typeof row?.match_format === 'string' ? row.match_format : typeof row?.session_type === 'string' ? row.session_type : null,
+    session_type: typeof row?.default_match_format === 'string' ? row.default_match_format : typeof row?.session_type === 'string' ? row.session_type : typeof row?.match_format === 'string' ? row.match_format : null,
     scheduled_date: typeof row?.scheduled_date === 'string' ? row.scheduled_date : typeof row?.session_date === 'string' ? row.session_date : null,
     status: typeof row?.status === 'string' ? row.status : null,
     created_at: typeof row?.created_at === 'string' ? row.created_at : null,
@@ -978,10 +978,58 @@ function normalizeRyderCupMatch(row: any): RyderCupMatch {
     team_b_player_1_id: typeof row?.team_b_player_1_id === 'string' ? row.team_b_player_1_id : typeof row?.team_b_player_id === 'string' ? row.team_b_player_id : null,
     team_a_points: normalizeRyderCupNumber(row?.team_a_points),
     team_b_points: normalizeRyderCupNumber(row?.team_b_points),
-    match_order: Number.isFinite(Number(row?.match_order ?? row?.display_order ?? row?.sort_order)) ? Number(row?.match_order ?? row?.display_order ?? row?.sort_order) : null,
+    match_order: Number.isFinite(Number(row?.display_order)) ? Number(row?.display_order) : null,
     created_at: typeof row?.created_at === 'string' ? row.created_at : null,
     updated_at: typeof row?.updated_at === 'string' ? row.updated_at : null,
   }
+}
+
+async function ensureRyderCupDefaultTeams(
+  adminSupabase: ReturnType<typeof createAdminClient>,
+  ryderCupEventId: string,
+  existingTeams: any[],
+) {
+  const normalizedNames = new Set(
+    existingTeams.map((team) => String(team?.name ?? team?.team_name ?? '').trim().toLowerCase()),
+  )
+  const now = new Date().toISOString()
+  const rows: Array<Record<string, any>> = []
+
+  if (!normalizedNames.has('team a')) {
+    rows.push({
+      ryder_cup_event_id: ryderCupEventId,
+      name: 'Team A',
+      display_order: 1,
+      created_at: now,
+    })
+  }
+
+  if (!normalizedNames.has('team b')) {
+    rows.push({
+      ryder_cup_event_id: ryderCupEventId,
+      name: 'Team B',
+      display_order: 2,
+      created_at: now,
+    })
+  }
+
+  if (rows.length === 0) return existingTeams
+
+  const { error } = await adminSupabase
+    .from('tournament_ryder_cup_teams')
+    .insert(rows)
+
+  if (error) throw new Error(error.message || 'Failed to create default Ryder Cup teams.')
+
+  const { data, error: reloadError } = await adminSupabase
+    .from('tournament_ryder_cup_teams')
+    .select('*')
+    .eq('ryder_cup_event_id', ryderCupEventId)
+    .order('display_order', { ascending: true, nullsFirst: false })
+    .order('created_at', { ascending: true })
+
+  if (reloadError) throw new Error(reloadError.message || 'Failed to reload Ryder Cup teams.')
+  return data ?? []
 }
 
 export async function getTournamentControlCenterData(ownerUserId: string, tournamentId: string) {
@@ -1172,39 +1220,74 @@ export async function getTournamentControlCenterData(ownerUserId: string, tourna
     saved_hole_count: matchHoleCountsById.get(match.id) ?? 0,
   }))
 
-  const [ryderCupTeamsResult, ryderCupMembersResult, ryderCupSessionsResult, ryderCupMatchesResult] = ryderCupEventId
+  let ryderCupTeamsResult = ryderCupEventId
+    ? await safeArrayQuery(
+        'ryder cup teams',
+        adminSupabase
+          .from('tournament_ryder_cup_teams')
+          .select('*')
+          .eq('ryder_cup_event_id', ryderCupEventId)
+          .order('display_order', { ascending: true, nullsFirst: false })
+          .order('created_at', { ascending: true }),
+      )
+    : { data: [] as any[], debug: { query: 'ryder cup teams', ok: true, message: 'Skipped because no Ryder Cup event exists' } satisfies LoaderDebugEntry }
+
+  if (ryderCupEventId && ryderCupTeamsResult.debug.ok && (ryderCupTeamsResult.data ?? []).length < 2) {
+    try {
+      const repairedTeams = await ensureRyderCupDefaultTeams(adminSupabase, ryderCupEventId, ryderCupTeamsResult.data ?? [])
+      ryderCupTeamsResult = {
+        data: repairedTeams,
+        debug: {
+          query: 'ryder cup teams',
+          ok: true,
+          message: `${repairedTeams.length} rows after default Team A / Team B repair`,
+        } satisfies LoaderDebugEntry,
+      }
+    } catch (error) {
+      ryderCupTeamsResult = {
+        ...ryderCupTeamsResult,
+        debug: {
+          query: 'ryder cup teams',
+          ok: false,
+          message: error instanceof Error ? error.message : 'Failed to repair default Ryder Cup teams',
+        } satisfies LoaderDebugEntry,
+      }
+    }
+  }
+
+  const ryderCupTeamIds = (ryderCupTeamsResult.data ?? []).map((team: any) => String(team.id ?? '')).filter(Boolean)
+
+  const [ryderCupMembersResult, ryderCupSessionsResult, ryderCupMatchesResult] = ryderCupEventId
     ? await Promise.all([
-        safeArrayQuery(
-          'ryder cup teams',
-          adminSupabase
-            .from('tournament_ryder_cup_teams')
-            .select('*')
-            .eq('event_id', ryderCupEventId),
-        ),
-        safeArrayQuery(
-          'ryder cup team members',
-          adminSupabase
-            .from('tournament_ryder_cup_team_members')
-            .select('*')
-            .eq('event_id', ryderCupEventId),
-        ),
+        ryderCupTeamIds.length > 0
+          ? safeArrayQuery(
+              'ryder cup team members',
+              adminSupabase
+                .from('tournament_ryder_cup_team_members')
+                .select('*')
+                .in('ryder_cup_team_id', ryderCupTeamIds),
+            )
+          : Promise.resolve({ data: [] as any[], debug: { query: 'ryder cup team members', ok: true, message: 'Skipped because no Ryder Cup teams exist' } satisfies LoaderDebugEntry }),
         safeArrayQuery(
           'ryder cup sessions',
           adminSupabase
             .from('tournament_ryder_cup_sessions')
             .select('*')
-            .eq('event_id', ryderCupEventId),
+            .eq('ryder_cup_event_id', ryderCupEventId)
+            .order('display_order', { ascending: true, nullsFirst: false })
+            .order('created_at', { ascending: true }),
         ),
         safeArrayQuery(
           'ryder cup matches',
           adminSupabase
             .from('tournament_ryder_cup_matches')
             .select('*')
-            .eq('event_id', ryderCupEventId),
+            .eq('ryder_cup_event_id', ryderCupEventId)
+            .order('display_order', { ascending: true, nullsFirst: false })
+            .order('created_at', { ascending: true }),
         ),
       ])
     : [
-        { data: [] as any[], debug: { query: 'ryder cup teams', ok: true, message: 'Skipped because no Ryder Cup event exists' } satisfies LoaderDebugEntry },
         { data: [] as any[], debug: { query: 'ryder cup team members', ok: true, message: 'Skipped because no Ryder Cup event exists' } satisfies LoaderDebugEntry },
         { data: [] as any[], debug: { query: 'ryder cup sessions', ok: true, message: 'Skipped because no Ryder Cup event exists' } satisfies LoaderDebugEntry },
         { data: [] as any[], debug: { query: 'ryder cup matches', ok: true, message: 'Skipped because no Ryder Cup event exists' } satisfies LoaderDebugEntry },

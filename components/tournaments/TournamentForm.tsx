@@ -9,7 +9,7 @@ import {
   type AdminTournamentFormatType,
 } from '@/lib/tournamentFormats'
 
-type EventTemplate = 'standard_tournament' | 'mens_night' | 'ladies_night' | 'mixed_night' | 'league_night' | 'stableford_7_day'
+type EventTemplate = 'standard_tournament' | 'mens_night' | 'ladies_night' | 'mixed_night' | 'league_night' | 'stableford_7_day' | 'ryder_cup'
 type FormatType = AdminTournamentFormatType
 type ScoringFormat = 'stroke_play' | 'stableford'
 type StablefordMode = 'standard' | 'net' | 'modified'
@@ -94,11 +94,12 @@ const BOOKINGS: Record<string, BookingItem[]> = {
 
 const TEMPLATES: Record<EventTemplate, TemplateConfig> = {
   standard_tournament: { label: 'Standard Tournament', badge: 'Flexible', description: 'Blank foundation for normal events.', defaults: { visibility: 'public', recurring: false, playerCount: '72', startMode: 'sequential', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'tournament_public', birdiePotEnabled: false, birdiePotAmount: '5' } },
-  mens_night: { label: "Men's Night", badge: 'Template', description: 'Recurring evening shell using the same tournament system.', defaults: { visibility: 'private', recurring: true, playerCount: '36', startMode: 'sequential', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'participants_only', birdiePotEnabled: true, birdiePotAmount: '5', format: 'individual_stroke_play' } },
-  ladies_night: { label: "Ladies' Night", badge: 'Template', description: 'Recurring evening shell with different defaults only.', defaults: { visibility: 'private', recurring: true, playerCount: '36', startMode: 'sequential', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'participants_only', birdiePotEnabled: true, birdiePotAmount: '5', format: 'individual_stroke_play' } },
+  mens_night: { label: "Men's Night", badge: 'Template', description: 'Recurring evening shell using the same tournament system.', defaults: { visibility: 'private', recurring: true, playerCount: '36', startMode: 'sequential', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'participants_only', birdiePotEnabled: false, birdiePotAmount: '5', format: 'individual_stroke_play' } },
+  ladies_night: { label: "Ladies' Night", badge: 'Template', description: 'Recurring evening shell with different defaults only.', defaults: { visibility: 'private', recurring: true, playerCount: '36', startMode: 'sequential', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'participants_only', birdiePotEnabled: false, birdiePotAmount: '5', format: 'individual_stroke_play' } },
   mixed_night: { label: 'Mixed Night', badge: 'Template', description: 'Prefills a mixed event that can still switch formats.', defaults: { visibility: 'private', recurring: true, playerCount: '32', startMode: 'shotgun_start', liveScoringMode: 'hole_by_hole_live', leaderboardVisibility: 'participants_only', birdiePotEnabled: false, birdiePotAmount: '5', format: 'scramble' } },
   league_night: { label: 'League Night', badge: 'Template', description: 'Foundation for recurring league scheduling and admin control.', defaults: { visibility: 'private', recurring: true, playerCount: '24', startMode: 'shotgun_start', liveScoringMode: 'round_end_only', leaderboardVisibility: 'participants_only', birdiePotEnabled: false, birdiePotAmount: '5', format: 'individual_stroke_play', roundAcceptanceRule: 'admin_finalizes' } },
   stableford_7_day: { label: '7-Day Stableford', badge: 'Stableford', description: 'Scaffold for a week-long Stableford event with best-round tracking and a special hole rule.', defaults: { visibility: 'public', recurring: false, playerCount: '144', startMode: 'sequential', liveScoringMode: 'round_end_only', leaderboardVisibility: 'tournament_public', birdiePotEnabled: false, birdiePotAmount: '5', format: 'individual_stroke_play', roundAcceptanceRule: 'scorekeeper_final', scoringFormat: 'stableford', stablefordMode: 'standard', handicapEnabled: false, holeCount: '18', unlimitedRoundsAllowed: true, bestRoundsCount: '4', specialHoleRules: [{ holeNumber: 6, mustHoleOut: true, trackStrokeTally: true }] } },
+  ryder_cup: { label: 'Ryder Cup', badge: 'Team Match', description: 'Team A vs Team B tournament with sessions, matches, and a team scoreboard.', defaults: { visibility: 'private', recurring: false, playerCount: '24', startMode: 'sequential', liveScoringMode: 'round_end_only', leaderboardVisibility: 'participants_only', birdiePotEnabled: false, birdiePotAmount: '5', format: 'singles_match_play', roundAcceptanceRule: 'scorekeeper_final', scoringFormat: 'stroke_play', stablefordMode: 'standard', handicapEnabled: true, holeCount: '18', unlimitedRoundsAllowed: false, bestRoundsCount: '', specialHoleRules: [] } },
 }
 
 const prettyFormat = (v: FormatType) => formatTournamentFormat(v)
@@ -109,7 +110,9 @@ const prettyStartMode = (v: StartMode) => v === 'shotgun_start' ? 'Shotgun Start
 const prettyLeaderboard = (v: LeaderboardVisibility) => v === 'tournament_public' ? 'Tournament Public' : v === 'admin_only' ? 'Admin Only' : 'Participants Only'
 const prettyAcceptance = (v: RoundAcceptanceRule) => ({ scorekeeper_final: 'Scorekeeper Final', one_other_app_user_confirms: 'One Other App User Confirms', majority_app_users: 'Majority of App Users', admin_finalizes: 'Admin Finalizes', all_app_users_confirm: 'All App Users Confirm', cross_card_compare: 'Cross-Card Compare' }[v])
 const prettyLive = (v: LiveScoringMode) => v === 'hole_by_hole_live' ? 'Hole-by-Hole Live' : 'Round-End Only'
-const eventCategory = (t: EventTemplate) => t === 'stableford_7_day' ? 'standard_tournament' : t
+const eventCategory = (t: EventTemplate) => t === 'stableford_7_day' || t === 'ryder_cup' ? 'standard_tournament' : t
+const storedEventTemplate = (t: EventTemplate) => t === 'ryder_cup' ? 'standard_tournament' : t
+const tournamentMode = (t: EventTemplate) => t === 'ryder_cup' ? 'ryder_cup' : 'standard'
 const createId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 10)}`
 const createTeam = (name: string, hole = '1'): TeamDraft => ({ id: createId('team'), name, startingHole: hole })
 const createPairing = (teamAId = '', teamBId = '', hole = '1'): PairingDraft => ({ id: createId('pairing'), name: '', teamAId, teamBId, startingHole: hole })
@@ -246,9 +249,12 @@ export function TournamentForm() {
   const [isPending, startTransition] = useTransition()
   const formRef = useRef<HTMLFormElement>(null)
 
-  const stepIndex = STEPS.indexOf(step)
   const calendarDays = buildCalendarDays(calendarMonth)
   const dayInfo = bookingSummary(selectedDay)
+  const ryderCupMode = answers.template === 'ryder_cup'
+  const visibleSteps: StepKey[] = ryderCupMode ? ['basics', 'review'] : STEPS
+  const safeStep = visibleSteps.includes(step) ? step : 'basics'
+  const stepIndex = visibleSteps.indexOf(safeStep)
   const teamFormat = answers.format === 'scramble' || answers.format === 'ironman_team_scramble'
   const matchPlayFormat = isMatchPlayTournamentFormat(answers.format)
   const submitDisabled = isSubmitting || isPending
@@ -261,7 +267,7 @@ export function TournamentForm() {
 
   const summary = [
     ['Template', TEMPLATES[answers.template].label],
-    ['Format', prettyFormat(answers.format)],
+    ['Format', ryderCupMode ? 'Ryder Cup' : prettyFormat(answers.format)],
     ['Scoring', prettyScoringFormat(answers.scoringFormat)],
     ...(answers.scoringFormat === 'stableford' ? [['Stableford Mode', prettyStablefordMode(answers.stablefordMode)]] as const : []),
     ['Start Mode', prettyStartMode(answers.startMode)],
@@ -273,7 +279,12 @@ export function TournamentForm() {
   ]
 
   const setPatch = (patch: Partial<Answers>) => setAnswers((current) => ({ ...current, ...patch }))
-  const applyTemplate = (template: EventTemplate) => setAnswers((current) => applyTemplateDefaults(current, template))
+  const applyTemplate = (template: EventTemplate) => {
+    setAnswers((current) => applyTemplateDefaults(current, template))
+    if (template === 'ryder_cup' && step !== 'basics' && step !== 'review') {
+      setStep('basics')
+    }
+  }
   const chooseFormat = (format: FormatType) => setAnswers((current) => ({
     ...current,
     format,
@@ -326,7 +337,8 @@ export function TournamentForm() {
 
   return (
     <form ref={formRef} onSubmit={preventImplicitSubmit} className="grid gap-6">
-      <input type="hidden" name="event_template" value={answers.template} />
+      <input type="hidden" name="tournament_mode" value={tournamentMode(answers.template)} />
+      <input type="hidden" name="event_template" value={storedEventTemplate(answers.template)} />
       <input type="hidden" name="event_category" value={eventCategory(answers.template)} />
       <input type="hidden" name="format_type" value={answers.format} />
       <input type="hidden" name="start_mode" value={answers.startMode} />
@@ -365,8 +377,8 @@ export function TournamentForm() {
         <div className="text-xs font-bold uppercase tracking-[0.28em] text-[#D7C08A]">Coal Creek Admin</div>
         <h1 className="mt-3 text-4xl font-black tracking-tight">Build Tournament</h1>
         <p className="mt-3 max-w-3xl text-sm leading-6 text-white/85">Foundation builder for event templates, team formats, and shotgun starts. Templates prefill defaults without creating separate systems.</p>
-        <div className="mt-6 grid gap-3 md:grid-cols-5">
-          {STEPS.map((item, idx) => (
+        <div className={`mt-6 grid gap-3 ${ryderCupMode ? 'md:grid-cols-2' : 'md:grid-cols-5'}`}>
+          {visibleSteps.map((item, idx) => (
             <button key={item} type="button" onClick={() => setStep(item)} className={`rounded-2xl border px-4 py-3 text-left ${step === item ? 'border-[#D7C08A] bg-white/15' : 'border-white/15 bg-black/10'}`}>
               <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#D7C08A]">Step {idx + 1}</div>
               <div className="mt-1 text-sm font-semibold capitalize text-white">{item}</div>
@@ -391,11 +403,11 @@ export function TournamentForm() {
                 <div><label className="text-sm font-bold text-[#18341D]">Tournament Name</label><input value={answers.name} onChange={(e) => setPatch({ name: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div>
                 <div><label className="text-sm font-bold text-[#18341D]">Expected Players</label><input type="number" min="2" max="144" value={answers.playerCount} onChange={(e) => setPatch({ playerCount: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div>
               </div>
-              <div><label className="text-sm font-bold text-[#18341D]">Description</label><textarea rows={4} value={answers.description} onChange={(e) => setPatch({ description: e.target.value })} className="mt-2 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 py-3 text-[#18341D]" /></div>
-              <div className="grid gap-4 md:grid-cols-2">
+              {!ryderCupMode ? <div><label className="text-sm font-bold text-[#18341D]">Description</label><textarea rows={4} value={answers.description} onChange={(e) => setPatch({ description: e.target.value })} className="mt-2 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 py-3 text-[#18341D]" /></div> : null}
+              {!ryderCupMode ? <div className="grid gap-4 md:grid-cols-2">
                 <Card title="Visibility" description={answers.visibility === 'public' ? 'Public tournament discovery enabled.' : 'Private access only.'}><div className="mt-4 flex gap-2"><button type="button" onClick={() => setPatch({ visibility: 'public' })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.visibility === 'public' ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Public</button><button type="button" onClick={() => setPatch({ visibility: 'private' })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.visibility === 'private' ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Private</button></div></Card>
                 <Card title="Schedule Pattern" description={answers.recurring ? 'Recurring event container.' : 'One-time event container.'}><div className="mt-4 flex gap-2"><button type="button" onClick={() => setPatch({ recurring: false })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${!answers.recurring ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>One-time</button><button type="button" onClick={() => setPatch({ recurring: true })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.recurring ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Recurring</button></div></Card>
-              </div>
+              </div> : null}
               <div className="grid gap-4 md:grid-cols-2">
                 <Card active={answers.dateMode === 'single_day'} onClick={() => setPatch({ dateMode: 'single_day', endDate: '' })} title="Single Day" description="Use one date for the event." />
                 <Card active={answers.dateMode === 'date_range'} onClick={() => setPatch({ dateMode: 'date_range' })} title="Date Range" description="Use start and end dates." />
@@ -410,22 +422,29 @@ export function TournamentForm() {
           {step === 'format' ? (
             <div className="space-y-8">
               <div><div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Step 2</div><h2 className="mt-3 text-3xl font-black text-[#18341D]">Format</h2></div>
-              <div className="grid gap-4 md:grid-cols-3">
-                <Card active={answers.format === 'individual_stroke_play'} onClick={() => chooseFormat('individual_stroke_play')} title="Individual Stroke Play" description="Standard player-based event." />
-                <Card active={answers.format === 'scramble'} onClick={() => chooseFormat('scramble')} title="Scramble" description="Team creation and assigned starting holes." />
-                <Card active={answers.format === 'ironman_team_scramble'} onClick={() => chooseFormat('ironman_team_scramble')} title="Ironman Team Scramble" description="Teams, pairings, and manual matchup edits." />
-                <Card active={answers.format === 'singles_match_play'} onClick={() => chooseFormat('singles_match_play')} title="Singles Match Play" description="Head-to-head net match play using handicaps." />
-                <Card active={answers.format === 'match_play_bracket'} onClick={() => chooseFormat('match_play_bracket')} title="Match Play Bracket" description="Seeded bracket using handicapped match play." />
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
+              {ryderCupMode ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Card active title="Ryder Cup" description="Top-level team tournament mode: Team A vs Team B, sessions, Singles matches now, and Four-Ball, Foursomes, and Scramble planned later." />
+                  <Card title="Setup Path" description="After creation, Admin opens the Ryder Cup setup page directly to name teams, assign players, create sessions, and build Singles matches." />
+                </div>
+              ) : (
+                <div className="grid gap-4 md:grid-cols-3">
+                  <Card active={answers.format === 'individual_stroke_play'} onClick={() => chooseFormat('individual_stroke_play')} title="Individual Stroke Play" description="Standard player-based event." />
+                  <Card active={answers.format === 'scramble'} onClick={() => chooseFormat('scramble')} title="Scramble" description="Team creation and assigned starting holes." />
+                  <Card active={answers.format === 'ironman_team_scramble'} onClick={() => chooseFormat('ironman_team_scramble')} title="Ironman Team Scramble" description="Teams, pairings, and manual matchup edits." />
+                  <Card active={answers.format === 'singles_match_play'} onClick={() => chooseFormat('singles_match_play')} title="Singles Match Play" description="Head-to-head net match play using handicaps." />
+                  <Card active={answers.format === 'match_play_bracket'} onClick={() => chooseFormat('match_play_bracket')} title="Match Play Bracket" description="Seeded bracket using handicapped match play." />
+                </div>
+              )}
+              {!ryderCupMode ? <div className="grid gap-4 md:grid-cols-2">
                 <Card title="Round Acceptance" description={prettyAcceptance(answers.roundAcceptanceRule)}><div className="mt-4 flex flex-wrap gap-2">{(answers.format === 'ironman_team_scramble' ? ['cross_card_compare'] : answers.format === 'scramble' ? ['scorekeeper_final'] : ['scorekeeper_final', 'one_other_app_user_confirms', 'majority_app_users', 'admin_finalizes', 'all_app_users_confirm']).map((value) => <button key={value} type="button" onClick={() => setPatch({ roundAcceptanceRule: value as RoundAcceptanceRule })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.roundAcceptanceRule === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>{prettyAcceptance(value as RoundAcceptanceRule)}</button>)}</div></Card>
                 <Card title="Live Scoring" description={prettyLive(answers.liveScoringMode)}><div className="mt-4 flex gap-2"><button type="button" onClick={() => setPatch({ liveScoringMode: 'hole_by_hole_live' })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.liveScoringMode === 'hole_by_hole_live' ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Hole-by-Hole</button><button type="button" onClick={() => setPatch({ liveScoringMode: 'round_end_only' })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.liveScoringMode === 'round_end_only' ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Round-End Only</button></div></Card>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
+              </div> : null}
+              {!ryderCupMode ? <div className="grid gap-4 md:grid-cols-2">
                 <Card title="Leaderboard Visibility" description={prettyLeaderboard(answers.leaderboardVisibility)}><div className="mt-4 flex flex-wrap gap-2">{(['participants_only', 'tournament_public', 'admin_only'] as LeaderboardVisibility[]).map((value) => <button key={value} type="button" onClick={() => setPatch({ leaderboardVisibility: value })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.leaderboardVisibility === value ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>{prettyLeaderboard(value)}</button>)}</div></Card>
-                <Card title="Birdie Pot" description={answers.birdiePotEnabled ? `Enabled at $${answers.birdiePotAmount}` : 'Disabled'}><div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => setPatch({ birdiePotEnabled: false })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${!answers.birdiePotEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Off</button><button type="button" onClick={() => setPatch({ birdiePotEnabled: true })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.birdiePotEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>On</button>{answers.birdiePotEnabled ? <input type="number" min="1" value={answers.birdiePotAmount} onChange={(e) => setPatch({ birdiePotAmount: e.target.value })} className="min-h-10 w-24 rounded-xl border border-[#D7D0C2] bg-white px-3 text-[#18341D]" /> : null}</div></Card>
-              </div>
-              <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
+                <Card title="Optional Birdie Pot" description={answers.birdiePotEnabled ? `Explicitly enabled at $${answers.birdiePotAmount}` : 'No add-on will be created'}><div className="mt-4 flex flex-wrap gap-2"><button type="button" onClick={() => setPatch({ birdiePotEnabled: false })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${!answers.birdiePotEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>Off</button><button type="button" onClick={() => setPatch({ birdiePotEnabled: true })} className={`rounded-xl px-3 py-2 text-sm font-semibold ${answers.birdiePotEnabled ? 'bg-[#18341D] text-white' : 'bg-[#F4F0E7] text-[#18341D]'}`}>On</button>{answers.birdiePotEnabled ? <input type="number" min="1" value={answers.birdiePotAmount} onChange={(e) => setPatch({ birdiePotAmount: e.target.value })} className="min-h-10 w-24 rounded-xl border border-[#D7D0C2] bg-white px-3 text-[#18341D]" /> : null}</div></Card>
+              </div> : null}
+              {!ryderCupMode ? <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
                 <div className="text-lg font-black text-[#18341D]">Scoring Format</div>
                 <div className="mt-2 text-sm leading-6 text-[#666B63]">
                   {matchPlayFormat
@@ -498,7 +517,7 @@ export function TournamentForm() {
                     </div>
                   </div>
                 ) : null}
-              </div>
+              </div> : null}
               {answers.scoringFormat === 'stableford' && !matchPlayFormat ? (
                 <div className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm">
                   <div className="text-lg font-black text-[#18341D]">Special Hole Rules</div>
@@ -540,13 +559,15 @@ export function TournamentForm() {
           {step === 'start' ? (
             <div className="space-y-8">
               <div><div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Step 3</div><h2 className="mt-3 text-3xl font-black text-[#18341D]">Start Setup</h2></div>
-              <div className="grid gap-4 md:grid-cols-2">
+              {ryderCupMode ? (
+                <Card title="Ryder Cup Start" description="Ryder Cup uses sessions and matches instead of the regular League Night tee sheet setup. Session scheduling happens after creation in Ryder Cup setup." />
+              ) : <div className="grid gap-4 md:grid-cols-2">
                 <Card active={answers.startMode === 'sequential'} onClick={() => setPatch({ startMode: 'sequential' })} title="Sequential" description="Traditional tee sheet flow." />
                 <Card active={answers.startMode === 'shotgun_start'} onClick={() => setPatch({ startMode: 'shotgun_start' })} title="Shotgun Start" description="Assign start holes to teams or pairings." />
-              </div>
+              </div>}
               <div className="grid gap-4 md:grid-cols-3">
                 <Card title="Template" description={TEMPLATES[answers.template].label} />
-                <Card title="Format" description={prettyFormat(answers.format)} />
+                <Card title="Format" description={ryderCupMode ? 'Ryder Cup' : prettyFormat(answers.format)} />
                 <Card title="Start Style" description={prettyStartMode(answers.startMode)} />
               </div>
               <Card title="Foundation Note" description="This version captures start mode and assigned holes in the builder and stores them directly on the tournament records." />
@@ -556,7 +577,8 @@ export function TournamentForm() {
           {step === 'setup' ? (
             <div className="space-y-8">
               <div><div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Step 4</div><h2 className="mt-3 text-3xl font-black text-[#18341D]">Team / Pairing Setup</h2></div>
-              {!teamFormat ? <Card title="No Team Setup Needed" description={matchPlayFormat ? 'Match Play events do not use the team and pairing builder in this admin flow.' : 'Individual stroke play keeps this step so the builder structure stays consistent for future templates.'} /> : null}
+              {ryderCupMode ? <Card title="Ryder Cup Teams" description="Team A and Team B are created automatically. Assign players, create sessions, and create Singles matches on the Ryder Cup setup page after tournament creation." /> : null}
+              {!ryderCupMode && !teamFormat ? <Card title="No Team Setup Needed" description={matchPlayFormat ? 'Match Play events do not use the team and pairing builder in this admin flow.' : 'Individual stroke play keeps this step so the builder structure stays consistent for future templates.'} /> : null}
               {teamFormat ? <div className="space-y-4"><div className="flex items-center justify-between gap-3"><div className="text-xl font-black text-[#18341D]">Teams</div><button type="button" onClick={addTeam} className="rounded-2xl border border-[#CFC6B7] bg-white px-4 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Add Team</button></div>{answers.teams.map((team, idx) => <div key={team.id} className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm"><div className="mb-4 flex items-center justify-between gap-3"><div className="text-lg font-black text-[#18341D]">Team {idx + 1}</div><button type="button" onClick={() => removeTeam(team.id)} className="rounded-xl border border-[#E0D3C7] px-3 py-2 text-sm font-semibold text-[#7A241A] hover:bg-[#FFF1EF]">Remove</button></div><div className="grid gap-4 md:grid-cols-2"><div><label className="text-sm font-bold text-[#18341D]">Team Name</label><input value={team.name} onChange={(e) => updateTeam(team.id, { name: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div><div><label className="text-sm font-bold text-[#18341D]">{answers.startMode === 'shotgun_start' ? 'Assigned Starting Hole' : 'Default Start Hole'}</label><select value={team.startingHole} onChange={(e) => updateTeam(team.id, { startingHole: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">{HOLES.map((hole) => <option key={hole} value={hole}>Hole {hole}</option>)}</select></div></div></div>)}</div> : null}
               {answers.format === 'ironman_team_scramble' ? <div className="space-y-4"><div className="flex items-center justify-between gap-3"><div className="text-xl font-black text-[#18341D]">Pairings</div><button type="button" onClick={addPairing} className="rounded-2xl border border-[#CFC6B7] bg-white px-4 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Add Pairing</button></div>{answers.pairings.map((pairing, idx) => <div key={pairing.id} className="rounded-[24px] border border-[#D7D0C2] bg-white p-5 shadow-sm"><div className="mb-4 flex items-center justify-between gap-3"><div className="text-lg font-black text-[#18341D]">Pairing {idx + 1}</div><button type="button" onClick={() => removePairing(pairing.id)} className="rounded-xl border border-[#E0D3C7] px-3 py-2 text-sm font-semibold text-[#7A241A] hover:bg-[#FFF1EF]">Remove</button></div><div className="grid gap-4 md:grid-cols-2"><div><label className="text-sm font-bold text-[#18341D]">Pairing Label</label><input value={pairing.name} onChange={(e) => updatePairing(pairing.id, { name: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]" /></div><div><label className="text-sm font-bold text-[#18341D]">{answers.startMode === 'shotgun_start' ? 'Assigned Starting Hole' : 'Default Start Hole'}</label><select value={pairing.startingHole} onChange={(e) => updatePairing(pairing.id, { startingHole: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]">{HOLES.map((hole) => <option key={hole} value={hole}>Hole {hole}</option>)}</select></div></div><div className="mt-4 grid gap-4 md:grid-cols-2"><div><label className="text-sm font-bold text-[#18341D]">Team A</label><select value={pairing.teamAId} onChange={(e) => updatePairing(pairing.id, { teamAId: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="">Choose team</option>{answers.teams.map((team) => <option key={team.id} value={team.id}>{team.name || 'Unnamed team'}</option>)}</select></div><div><label className="text-sm font-bold text-[#18341D]">Team B</label><select value={pairing.teamBId} onChange={(e) => updatePairing(pairing.id, { teamBId: e.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-[#D7D0C2] bg-white px-4 text-[#18341D]"><option value="">Choose team</option>{answers.teams.map((team) => <option key={team.id} value={team.id}>{team.name || 'Unnamed team'}</option>)}</select></div></div></div>)}</div> : null}
             </div>
@@ -572,14 +594,14 @@ export function TournamentForm() {
           ) : null}
 
           <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7DFD1] pt-6">
-            <div className="text-sm font-semibold text-[#5F655C]">Step {stepIndex + 1} of {STEPS.length}</div>
+            <div className="text-sm font-semibold text-[#5F655C]">Step {stepIndex + 1} of {visibleSteps.length}</div>
             <div className="flex flex-wrap gap-3">
               <Link href="/tournaments" className="rounded-2xl border border-[#CFC6B7] bg-white px-5 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">
                 Cancel
               </Link>
               <button type="button" onClick={() => { setAnswers(initialAnswers()); setStep('basics') }} className="rounded-2xl border border-[#CFC6B7] bg-white px-5 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Reset</button>
-              {stepIndex > 0 ? <button type="button" onClick={() => setStep(STEPS[stepIndex - 1])} className="rounded-2xl border border-[#CFC6B7] bg-white px-5 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Back</button> : null}
-              {step !== 'review' ? <button type="button" onClick={() => setStep(STEPS[stepIndex + 1])} disabled={(step === 'basics' && !canContinueBasics) || (step === 'setup' && !canContinueSetup)} className={`rounded-2xl px-5 py-3 font-semibold text-white shadow-lg ${(step === 'basics' && !canContinueBasics) || (step === 'setup' && !canContinueSetup) ? 'cursor-not-allowed bg-[#97A297]' : 'bg-[#18341D] hover:bg-[#224828]'}`}>Next</button> : <button type="button" onClick={submitTournament} disabled={submitDisabled} className={`rounded-2xl px-5 py-3 font-semibold text-white shadow-lg ${submitDisabled ? 'cursor-not-allowed bg-[#97A297]' : 'bg-[#18341D] hover:bg-[#224828]'}`}>{submitDisabled ? 'Creating...' : 'Create Tournament'}</button>}
+              {stepIndex > 0 ? <button type="button" onClick={() => setStep(visibleSteps[stepIndex - 1])} className="rounded-2xl border border-[#CFC6B7] bg-white px-5 py-3 font-semibold text-[#18341D] shadow-sm hover:bg-[#FAF8F2]">Back</button> : null}
+              {safeStep !== 'review' ? <button type="button" onClick={() => setStep(visibleSteps[stepIndex + 1])} disabled={(safeStep === 'basics' && !canContinueBasics) || (safeStep === 'setup' && !canContinueSetup)} className={`rounded-2xl px-5 py-3 font-semibold text-white shadow-lg ${(safeStep === 'basics' && !canContinueBasics) || (safeStep === 'setup' && !canContinueSetup) ? 'cursor-not-allowed bg-[#97A297]' : 'bg-[#18341D] hover:bg-[#224828]'}`}>Next</button> : <button type="button" onClick={submitTournament} disabled={submitDisabled} className={`rounded-2xl px-5 py-3 font-semibold text-white shadow-lg ${submitDisabled ? 'cursor-not-allowed bg-[#97A297]' : 'bg-[#18341D] hover:bg-[#224828]'}`}>{submitDisabled ? 'Creating...' : ryderCupMode ? 'Create Ryder Cup' : 'Create Tournament'}</button>}
             </div>
           </div>
         </div>

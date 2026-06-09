@@ -24,13 +24,14 @@ import {
   removeCompetitionQualifierAction,
   removeTournamentMatchAction,
   removeTournamentCompetitionAction,
+  repairRyderCupDefaultTeamsAction,
   saveRyderCupTeamsAction,
   saveUserScoredCompetitionSetupAction,
   saveUserScoredCompetitionWinnersAction,
   updateTournamentCompetitionAction,
 } from './actions'
 import { formatTournamentFormat } from '@/lib/tournamentFormats'
-import { getOwnedTournamentById, getOwnedTournamentRoundSummaries, getTournamentControlCenterData, getTournamentLiveLeaderboard, type TournamentCompetition, type TournamentEventAddOn, type TournamentMatch } from '@/lib/queries/admin'
+import { getOwnedTournamentById, getOwnedTournamentRoundSummaries, getTournamentControlCenterData, getTournamentLiveLeaderboard, type RyderCupControlData, type TournamentCompetition, type TournamentEventAddOn, type TournamentMatch } from '@/lib/queries/admin'
 import { normalizeTournamentFieldType, resolveClosestToPinSetup, resolveLongestDriveSetup, type TournamentAddOnType } from '@/lib/tournaments/add-ons'
 
 const SETTINGS_VIEWS = ['basics', 'details', 'scoring', 'groups', 'pairings', 'cross-cards', 'remove-players'] as const
@@ -61,6 +62,8 @@ function normalizeTopSection(view: string) {
   if (view === 'leaderboard') return 'leaderboard'
   if (view === 'competitions') return 'competitions'
   if (view === 'ryder-cup') return 'ryder-cup'
+  if (view === 'ryder-cup-sessions') return 'ryder-cup-sessions'
+  if (view === 'ryder-cup-scoreboard') return 'ryder-cup-scoreboard'
   if (view === 'queues') return 'queues'
   if ((SETTINGS_VIEWS as readonly string[]).includes(view)) return 'settings'
   return 'overview'
@@ -405,12 +408,14 @@ function CompetitionsOverviewCard({
   eventAddOns,
   strokeCompetitionResults,
   matchPlayMatches,
+  ryderCup,
 }: {
   tournament: any
   competitions: TournamentCompetition[]
   eventAddOns: TournamentEventAddOn[]
   strokeCompetitionResults: ReturnType<typeof buildStrokeCompetitionResultSections>
   matchPlayMatches: TournamentMatch[]
+  ryderCup?: RyderCupControlData | null
 }) {
   const prizeKeys: TournamentAddOnType[] = ['longest_drive', 'closest_to_pin_prize', 'closest_to_pin_pot', 'ball_in_sand', 'ball_in_water', 'hit_the_dozer']
   const prizeAddOnByKey = new Map(
@@ -422,6 +427,10 @@ function CompetitionsOverviewCard({
   const mainScoringCompetitions = competitions.filter((competition) => !(competition.scoring_format === 'user_scored'))
   const prizeCompetitions = competitions.filter((competition) => competition.scoring_format === 'user_scored' && prizeKeys.includes(competition.competition_key as TournamentAddOnType))
   const strokeResultByCompetitionId = new Map(strokeCompetitionResults.map((section) => [section.competitionId, section]))
+  const ryderCupEvent = ryderCup?.event ?? null
+  const ryderCupTeamCount = ryderCup?.teams?.length ?? 0
+  const ryderCupSessionCount = ryderCup?.sessions?.length ?? 0
+  const ryderCupMatchCount = ryderCup?.matches?.length ?? 0
 
   return (
     <AdminCard>
@@ -437,6 +446,32 @@ function CompetitionsOverviewCard({
           <AdminButton variant="secondary">Manage Competitions</AdminButton>
         </Link>
       </div>
+
+      {ryderCupEvent ? <div className="mt-5 rounded-2xl border border-[#D9C38F] bg-[#FFFCF2] px-4 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-xs font-bold uppercase tracking-[0.18em] text-[#B6924F]">Team Event</div>
+            <div className="mt-2 text-lg font-black text-[#18341D]">Ryder Cup</div>
+            <div className="mt-2 text-sm leading-6 text-[#5F655C]">
+              Team A vs Team B event setup with sessions and matches. Singles match creation is available now; Four-Ball, Foursomes, and Scramble are planned for later.
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <span className="rounded-full border border-[#E1D9CA] bg-white px-3 py-1 text-xs font-semibold text-[#5F655C]">
+                {ryderCupEvent ? `${ryderCupTeamCount} teams` : 'No event yet'}
+              </span>
+              <span className="rounded-full border border-[#E1D9CA] bg-white px-3 py-1 text-xs font-semibold text-[#5F655C]">
+                {ryderCupSessionCount} sessions
+              </span>
+              <span className="rounded-full border border-[#E1D9CA] bg-white px-3 py-1 text-xs font-semibold text-[#5F655C]">
+                {ryderCupMatchCount} matches
+              </span>
+            </div>
+          </div>
+          <Link href={`/tournaments/${tournament.id}?view=ryder-cup`}>
+            <AdminButton>Manage Ryder Cup</AdminButton>
+          </Link>
+        </div>
+      </div> : null}
 
       <div className="mt-5 grid gap-5 xl:grid-cols-2">
         <div className="rounded-2xl border border-[#E1D9CA] bg-white px-4 py-4">
@@ -565,10 +600,18 @@ export default async function TournamentDetailPage({
     leaderboardRows: liveRows,
     roster: data.roster ?? [],
   })
-  const activeSection = normalizeTopSection(view)
-  const settingsViews = settingsViewsForTournament(data.tournament)
-  const settingsView = (SETTINGS_VIEWS as readonly string[]).includes(view) ? view : 'basics'
   const visibleError = notice ? '' : error
+  const isRyderCupTournament = Boolean(data.ryderCup?.event)
+  const settingsViews = settingsViewsForTournament(data.tournament).filter((item) => (
+    !isRyderCupTournament || ['basics', 'details', 'scoring'].includes(item.view)
+  ))
+  const settingsView = (SETTINGS_VIEWS as readonly string[]).includes(view) && settingsViews.some((item) => item.view === view) ? view : 'basics'
+  const requestedSection = normalizeTopSection(view)
+  const activeSection = isRyderCupTournament
+    ? ['players', 'settings', 'ryder-cup-sessions', 'ryder-cup-scoreboard', 'ryder-cup'].includes(requestedSection)
+      ? requestedSection
+      : 'ryder-cup'
+    : requestedSection
 
   let content = (
     <div className="space-y-5">
@@ -601,7 +644,7 @@ export default async function TournamentDetailPage({
           <div className="mt-4 grid gap-3">
             <SmallStat label="Status" value={data.tournament.status || 'draft'} />
             <SmallStat label="Date range" value={formatDateRange(data.tournament.start_date, data.tournament.end_date)} />
-            <SmallStat label="Format" value={formatTournamentFormat(data.tournament.format_type || 'individual_stroke_play')} />
+            <SmallStat label="Format" value={isRyderCupTournament ? 'Ryder Cup' : formatTournamentFormat(data.tournament.format_type || 'individual_stroke_play')} />
             <SmallStat label="Leaderboard" value={liveRows.length > 0 ? 'Live rows available' : 'Waiting for scores'} />
           </div>
         </AdminCard>
@@ -613,13 +656,30 @@ export default async function TournamentDetailPage({
         eventAddOns={data.eventAddOns ?? []}
         strokeCompetitionResults={strokeCompetitionResults}
         matchPlayMatches={data.matchPlayMatches ?? []}
+        ryderCup={data.ryderCup}
       />
 
     </div>
   )
 
   if (activeSection === 'players') {
-    content = <TournamentAdminControlCenter data={data} view="players" rosterTab={roster_tab} showNav={false} />
+    content = isRyderCupTournament ? (
+      <div className="space-y-5">
+        <TournamentAdminControlCenter data={data} view="players" rosterTab={roster_tab} showNav={false} playersAddOnly hidePlayerManagementTools />
+        <RyderCupSetup
+          tournament={data.tournament}
+          roster={data.roster ?? []}
+          ryderCup={data.ryderCup}
+          matchPlayMatches={data.matchPlayMatches ?? []}
+          section="teams"
+          hideTeamNameEditor
+          saveTeamsAction={saveRyderCupTeamsAction}
+          assignTeamMemberAction={assignRyderCupTeamMemberAction}
+          removeTeamMemberAction={removeRyderCupTeamMemberAction}
+          repairTeamsAction={repairRyderCupDefaultTeamsAction}
+        />
+      </div>
+    ) : <TournamentAdminControlCenter data={data} view="players" rosterTab={roster_tab} showNav={false} />
   }
 
   if (activeSection === 'tee-sheet') {
@@ -795,12 +855,40 @@ export default async function TournamentDetailPage({
         roster={data.roster ?? []}
         ryderCup={data.ryderCup}
         matchPlayMatches={data.matchPlayMatches ?? []}
+        section="main"
         createEventAction={createRyderCupEventAction}
         saveTeamsAction={saveRyderCupTeamsAction}
         assignTeamMemberAction={assignRyderCupTeamMemberAction}
         removeTeamMemberAction={removeRyderCupTeamMemberAction}
+        repairTeamsAction={repairRyderCupDefaultTeamsAction}
         createSessionAction={createRyderCupSessionAction}
         createSinglesMatchAction={createRyderCupSinglesMatchAction}
+      />
+    )
+  }
+
+  if (activeSection === 'ryder-cup-sessions') {
+    content = (
+      <RyderCupSetup
+        tournament={data.tournament}
+        roster={data.roster ?? []}
+        ryderCup={data.ryderCup}
+        matchPlayMatches={data.matchPlayMatches ?? []}
+        section="sessions"
+        createSessionAction={createRyderCupSessionAction}
+        createSinglesMatchAction={createRyderCupSinglesMatchAction}
+      />
+    )
+  }
+
+  if (activeSection === 'ryder-cup-scoreboard') {
+    content = (
+      <RyderCupSetup
+        tournament={data.tournament}
+        roster={data.roster ?? []}
+        ryderCup={data.ryderCup}
+        matchPlayMatches={data.matchPlayMatches ?? []}
+        section="scoreboard"
       />
     )
   }
@@ -928,15 +1016,26 @@ export default async function TournamentDetailPage({
         </div>
 
         <div className="mt-5 flex flex-wrap gap-3">
-          <TopActionLink href={topSectionHref(data.tournament.id, 'overview')} label="Overview" active={activeSection === 'overview'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, 'players')} label="Players" active={activeSection === 'players'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, 'tee-sheet')} label="Tee Sheet" active={activeSection === 'tee-sheet'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, 'rounds')} label="Rounds" active={activeSection === 'rounds'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, 'leaderboard')} label="Leaderboard" active={activeSection === 'leaderboard'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, 'competitions')} label="Competitions" active={activeSection === 'competitions'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, 'ryder-cup')} label="Ryder Cup" active={activeSection === 'ryder-cup'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, 'queues')} label="Pending / Disputes" active={activeSection === 'queues'} />
-          <TopActionLink href={topSectionHref(data.tournament.id, settingsView)} label="Settings" active={activeSection === 'settings'} />
+          {isRyderCupTournament ? (
+            <>
+              <TopActionLink href={topSectionHref(data.tournament.id, 'ryder-cup')} label="Ryder Cup" active={activeSection === 'ryder-cup'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'players')} label="Players & Teams" active={activeSection === 'players'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'ryder-cup-sessions')} label="Sessions / Matches" active={activeSection === 'ryder-cup-sessions'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'ryder-cup-scoreboard')} label="Scoreboard" active={activeSection === 'ryder-cup-scoreboard'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, settingsView)} label="Settings" active={activeSection === 'settings'} />
+            </>
+          ) : (
+            <>
+              <TopActionLink href={topSectionHref(data.tournament.id, 'overview')} label="Overview" active={activeSection === 'overview'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'players')} label="Players" active={activeSection === 'players'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'tee-sheet')} label="Tee Sheet" active={activeSection === 'tee-sheet'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'rounds')} label="Rounds" active={activeSection === 'rounds'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'leaderboard')} label="Leaderboard" active={activeSection === 'leaderboard'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'competitions')} label="Competitions" active={activeSection === 'competitions'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, 'queues')} label="Pending / Disputes" active={activeSection === 'queues'} />
+              <TopActionLink href={topSectionHref(data.tournament.id, settingsView)} label="Settings" active={activeSection === 'settings'} />
+            </>
+          )}
         </div>
       </div>
 

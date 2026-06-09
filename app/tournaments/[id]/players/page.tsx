@@ -4,9 +4,16 @@ import { AdminButton } from '@/components/AdminButton'
 import { AdminCard } from '@/components/AdminCard'
 import { AdminShell } from '@/components/AdminShell'
 import { ConfirmSubmitButton } from '@/components/ConfirmSubmitButton'
+import { RyderCupSetup } from '@/components/tournaments/RyderCupSetup'
 import { requireAdmin } from '@/lib/auth/require-admin'
-import { getOwnedTournamentById } from '@/lib/queries/admin'
+import { getOwnedTournamentById, getTournamentControlCenterData } from '@/lib/queries/admin'
 import { getTournamentPlayers, searchUsersForTournamentAdd } from '@/lib/queries/players'
+import {
+  assignRyderCupTeamMemberAction,
+  removeRyderCupTeamMemberAction,
+  repairRyderCupDefaultTeamsAction,
+  saveRyderCupTeamsAction,
+} from '../actions'
 import {
   addPlayerToTournamentAction,
   createManualPlayerToTournamentAction,
@@ -60,12 +67,14 @@ export default async function TournamentPlayersPage({
   const tournament = await getOwnedTournamentById(user.id, id).catch(() => null)
   if (!tournament) notFound()
 
-  const [players, results] = await Promise.all([
+  const [players, results, controlData] = await Promise.all([
     getTournamentPlayers(tournament.id),
     search ? searchUsersForTournamentAdd(search) : Promise.resolve([]),
+    getTournamentControlCenterData(user.id, tournament.id).catch(() => null),
   ])
   const activePlayers = players.filter((player) => player.is_active)
   const inactivePlayers = players.filter((player) => !player.is_active)
+  const isRyderCupTournament = Boolean(controlData?.ryderCup?.event)
 
   return (
     <AdminShell
@@ -163,7 +172,22 @@ export default async function TournamentPlayersPage({
           </div>
         </AdminCard>
 
-        <AdminCard>
+        {isRyderCupTournament && controlData ? (
+          <RyderCupSetup
+            tournament={tournament}
+            roster={controlData.roster ?? players}
+            ryderCup={controlData.ryderCup}
+            matchPlayMatches={controlData.matchPlayMatches ?? []}
+            section="teams"
+            hideTeamNameEditor
+            saveTeamsAction={saveRyderCupTeamsAction}
+            assignTeamMemberAction={assignRyderCupTeamMemberAction}
+            removeTeamMemberAction={removeRyderCupTeamMemberAction}
+            repairTeamsAction={repairRyderCupDefaultTeamsAction}
+          />
+        ) : null}
+
+        {!isRyderCupTournament ? <AdminCard>
           <div>
             <div className="text-xs font-bold uppercase tracking-[0.22em] text-[#B6924F]">Player Management</div>
             <div className="mt-2 text-2xl font-black text-[#18341D]">Roster Tools</div>
@@ -253,7 +277,7 @@ export default async function TournamentPlayersPage({
               </div>
             </CompactSection>
           </div>
-        </AdminCard>
+        </AdminCard> : null}
       </div>
     </AdminShell>
   )

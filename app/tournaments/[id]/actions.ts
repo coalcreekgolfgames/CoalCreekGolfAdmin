@@ -2891,9 +2891,10 @@ function getMatchPlayCreateFriendlyErrorMessage(error: unknown) {
 
 function extractMissingColumnFromSupabaseError(error: unknown) {
   const message = getRawErrorMessage(error, '').toLowerCase()
-  const match = message.match(/column\s+([a-z0-9_\."]+)\s+does not exist/)
-  if (!match?.[1]) return null
-  return match[1].replace(/^[a-z0-9_]+\./, '').replaceAll('"', '')
+  const match = message.match(/column\s+([a-z0-9_\."]+)\s+does not exist|could not find the '([a-z0-9_]+)' column/)
+  const column = match?.[1] ?? match?.[2]
+  if (!column) return null
+  return column.replace(/^[a-z0-9_]+\./, '').replaceAll('"', '')
 }
 
 function isTournamentMatchesSchemaColumnError(error: unknown) {
@@ -3271,7 +3272,7 @@ async function loadOwnedRyderCupTeam(
     .from('tournament_ryder_cup_teams')
     .select('*')
     .eq('id', teamId)
-    .eq('event_id', eventId)
+    .eq('ryder_cup_event_id', eventId)
     .maybeSingle()
 
   if (error) throw new Error(error.message)
@@ -3288,11 +3289,29 @@ async function loadOwnedRyderCupSession(
     .from('tournament_ryder_cup_sessions')
     .select('*')
     .eq('id', sessionId)
-    .eq('event_id', eventId)
+    .eq('ryder_cup_event_id', eventId)
     .maybeSingle()
 
   if (error) throw new Error(error.message)
   if (!data) throw new Error('Ryder Cup session not found.')
+  return data as any
+}
+
+async function loadRyderCupTeamMembership(
+  adminSupabase: ReturnType<typeof createAdminClient>,
+  teamId: string,
+  tournamentPlayerId: string,
+  label: string,
+) {
+  const { data, error } = await adminSupabase
+    .from('tournament_ryder_cup_team_members')
+    .select('id, ryder_cup_team_id, tournament_player_id')
+    .eq('ryder_cup_team_id', teamId)
+    .eq('tournament_player_id', tournamentPlayerId)
+    .maybeSingle()
+
+  if (error) throw new Error(error.message)
+  if (!data) throw new Error(`${label} player must be assigned to ${label}.`)
   return data as any
 }
 
@@ -3303,7 +3322,9 @@ async function getRyderCupTeamsForEvent(
   const { data, error } = await adminSupabase
     .from('tournament_ryder_cup_teams')
     .select('*')
-    .eq('event_id', eventId)
+    .eq('ryder_cup_event_id', eventId)
+    .order('display_order', { ascending: true, nullsFirst: false })
+    .order('created_at', { ascending: true })
 
   if (error) throw new Error(error.message)
   return (data ?? []) as any[]
@@ -3354,26 +3375,16 @@ export async function createRyderCupEventAction(formData: FormData) {
       'tournament_ryder_cup_teams',
       [
         {
-          tournament_id: tournament.id,
-          event_id: eventId,
-          team_key: 'team_a',
+          ryder_cup_event_id: eventId,
           name: 'Team A',
-          team_name: 'Team A',
           display_order: 1,
-          sort_order: 1,
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         },
         {
-          tournament_id: tournament.id,
-          event_id: eventId,
-          team_key: 'team_b',
+          ryder_cup_event_id: eventId,
           name: 'Team B',
-          team_name: 'Team B',
           display_order: 2,
-          sort_order: 2,
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         },
       ],
     )
@@ -3409,10 +3420,8 @@ export async function saveRyderCupTeamsAction(formData: FormData) {
         'tournament_ryder_cup_teams',
         {
           name,
-          team_name: name,
-          updated_at: new Date().toISOString(),
         },
-        (query) => query.eq('id', team.id).eq('event_id', eventId),
+        (query) => query.eq('id', team.id).eq('ryder_cup_event_id', eventId),
       )
     }
 
@@ -3423,6 +3432,55 @@ export async function saveRyderCupTeamsAction(formData: FormData) {
   }
 
   redirectToTournamentResult(tournamentId, view, 'notice', 'Ryder Cup teams saved.')
+}
+
+export async function repairRyderCupDefaultTeamsAction(formData: FormData) {
+  const tournamentId = clean(formData.get('tournament_id'))
+  const eventId = clean(formData.get('event_id'))
+  const view = getReturnView(formData, 'ryder-cup')
+
+  try {
+    const { user } = await requireAdminUser()
+    if (!tournamentId || !eventId) throw new Error('Tournament and Ryder Cup event are required.')
+
+    const tournament = await verifyOwnedTournament(tournamentId, user.id)
+    const adminSupabase = createAdminClient()
+    await loadOwnedRyderCupEvent(adminSupabase, tournament.id, eventId)
+
+    const teams = await getRyderCupTeamsForEvent(adminSupabase, eventId)
+    const normalizedNames = new Set(teams.map((team) => String(team.name ?? team.team_name ?? '').trim().toLowerCase()))
+    const now = new Date().toISOString()
+    const rows: Array<Record<string, any>> = []
+
+    if (!normalizedNames.has('team a')) {
+      rows.push({
+        ryder_cup_event_id: eventId,
+        name: 'Team A',
+        display_order: 1,
+        created_at: now,
+      })
+    }
+
+    if (!normalizedNames.has('team b')) {
+      rows.push({
+        ryder_cup_event_id: eventId,
+        name: 'Team B',
+        display_order: 2,
+        created_at: now,
+      })
+    }
+
+    if (rows.length > 0) {
+      await insertRowsWithSchemaFallback(adminSupabase, 'tournament_ryder_cup_teams', rows)
+    }
+
+    await revalidateTournamentAdminPaths(tournament.id)
+  } catch (error) {
+    if (tournamentId) redirectToTournamentResult(tournamentId, view, 'error', getErrorMessage(error))
+    throw error
+  }
+
+  redirectToTournamentResult(tournamentId, view, 'notice', 'Default Ryder Cup teams repaired.')
 }
 
 export async function assignRyderCupTeamMemberAction(formData: FormData) {
@@ -3439,19 +3497,25 @@ export async function assignRyderCupTeamMemberAction(formData: FormData) {
     const tournament = await verifyOwnedTournament(tournamentId, user.id)
     const adminSupabase = createAdminClient()
     await loadOwnedRyderCupEvent(adminSupabase, tournament.id, eventId)
-    await loadOwnedRyderCupTeam(adminSupabase, eventId, teamId)
+    const teams = await getRyderCupTeamsForEvent(adminSupabase, eventId)
+    const teamIds = teams.map((team) => String(team.id)).filter(Boolean)
+    if (!teamIds.includes(teamId)) throw new Error('Ryder Cup team not found.')
     await loadActiveTournamentPlayerForCompetition(adminSupabase, tournament.id, tournamentPlayerId)
 
-    await adminSupabase
-      .from('tournament_ryder_cup_team_members')
-      .delete()
-      .eq('event_id', eventId)
-      .eq('tournament_player_id', tournamentPlayerId)
+    if (teamIds.length > 0) {
+      const removeExisting = await adminSupabase
+        .from('tournament_ryder_cup_team_members')
+        .delete()
+        .in('ryder_cup_team_id', teamIds)
+        .eq('tournament_player_id', tournamentPlayerId)
+
+      if (removeExisting.error) throw new Error(removeExisting.error.message)
+    }
 
     const { count, error: countError } = await adminSupabase
       .from('tournament_ryder_cup_team_members')
       .select('id', { count: 'exact', head: true })
-      .eq('team_id', teamId)
+      .eq('ryder_cup_team_id', teamId)
 
     if (countError) throw new Error(countError.message)
 
@@ -3459,14 +3523,9 @@ export async function assignRyderCupTeamMemberAction(formData: FormData) {
       adminSupabase,
       'tournament_ryder_cup_team_members',
       [{
-        event_id: eventId,
-        team_id: teamId,
+        ryder_cup_team_id: teamId,
         tournament_player_id: tournamentPlayerId,
-        member_order: (count ?? 0) + 1,
-        sort_order: (count ?? 0) + 1,
-        is_active: true,
         created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
       }],
     )
 
@@ -3492,12 +3551,15 @@ export async function removeRyderCupTeamMemberAction(formData: FormData) {
     const tournament = await verifyOwnedTournament(tournamentId, user.id)
     const adminSupabase = createAdminClient()
     await loadOwnedRyderCupEvent(adminSupabase, tournament.id, eventId)
+    const teams = await getRyderCupTeamsForEvent(adminSupabase, eventId)
+    const teamIds = teams.map((team) => String(team.id)).filter(Boolean)
+    if (teamIds.length === 0) throw new Error('Ryder Cup teams are missing.')
 
     const { error } = await adminSupabase
       .from('tournament_ryder_cup_team_members')
       .delete()
       .eq('id', memberId)
-      .eq('event_id', eventId)
+      .in('ryder_cup_team_id', teamIds)
 
     if (error) throw new Error(error.message)
     await revalidateTournamentAdminPaths(tournament.id)
@@ -3522,6 +3584,7 @@ export async function createRyderCupSessionAction(formData: FormData) {
     if (!tournamentId || !eventId) throw new Error('Tournament and Ryder Cup event are required.')
     if (!name) throw new Error('Session name is required.')
     if (!['singles', 'four_ball', 'foursomes', 'scramble'].includes(matchFormat)) throw new Error('Session format is invalid.')
+    if (matchFormat !== 'singles') throw new Error('Only Singles sessions can be created right now.')
 
     const tournament = await verifyOwnedTournament(tournamentId, user.id)
     const adminSupabase = createAdminClient()
@@ -3530,7 +3593,7 @@ export async function createRyderCupSessionAction(formData: FormData) {
     const { count, error: countError } = await adminSupabase
       .from('tournament_ryder_cup_sessions')
       .select('id', { count: 'exact', head: true })
-      .eq('event_id', eventId)
+      .eq('ryder_cup_event_id', eventId)
 
     if (countError) throw new Error(countError.message)
 
@@ -3538,24 +3601,27 @@ export async function createRyderCupSessionAction(formData: FormData) {
       adminSupabase,
       'tournament_ryder_cup_sessions',
       [{
-        tournament_id: tournament.id,
-        event_id: eventId,
+        ryder_cup_event_id: eventId,
         name,
-        session_name: name,
-        session_order: (count ?? 0) + 1,
         display_order: (count ?? 0) + 1,
-        sort_order: (count ?? 0) + 1,
-        match_format: matchFormat,
-        session_type: matchFormat,
-        scheduled_date: scheduledDate || null,
+        default_match_format: matchFormat,
         session_date: scheduledDate || null,
+        status: 'scheduled',
         created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
       }],
     )
 
     await revalidateTournamentAdminPaths(tournament.id)
   } catch (error) {
+    console.error('[admin-ryder-cup-session-create]', {
+      tournamentId,
+      eventId,
+      view,
+      name,
+      matchFormat,
+      scheduledDate,
+      error: getRawErrorMessage(error, 'Ryder Cup session creation failed.'),
+    })
     if (tournamentId) redirectToTournamentResult(tournamentId, view, 'error', getErrorMessage(error))
     throw error
   }
@@ -3573,27 +3639,49 @@ export async function createRyderCupSinglesMatchAction(formData: FormData) {
   const playerBId = clean(formData.get('team_b_player_id'))
   const scoringModeRaw = clean(formData.get('scoring_mode'))
   const view = getReturnView(formData, 'ryder-cup')
+  let tournamentMatchId: string | null = null
 
   try {
     const { user } = await requireAdminUser()
-    if (!tournamentId || !eventId || !sessionId || !teamAId || !teamBId || !playerAId || !playerBId) {
-      throw new Error('Session, teams, and both players are required.')
-    }
+    if (!tournamentId || !eventId || !sessionId || !teamAId || !teamBId) throw new Error('Tournament, Ryder Cup event, session, and teams are required.')
     if (teamAId === teamBId) throw new Error('Choose two different Ryder Cup teams.')
-    if (playerAId === playerBId) throw new Error('Choose two different players.')
 
     const tournament = await verifyOwnedTournament(tournamentId, user.id)
     const adminSupabase = createAdminClient()
     await loadOwnedRyderCupEvent(adminSupabase, tournament.id, eventId)
-    await Promise.all([
+    const [session] = await Promise.all([
       loadOwnedRyderCupSession(adminSupabase, eventId, sessionId),
       loadOwnedRyderCupTeam(adminSupabase, eventId, teamAId),
       loadOwnedRyderCupTeam(adminSupabase, eventId, teamBId),
     ])
+    const sessionFormat = String(session.default_match_format ?? session.match_format ?? session.session_type ?? 'singles')
+    if (sessionFormat !== 'singles') throw new Error('Only Singles sessions can create Singles matches right now.')
+
+    const [teamAMemberCount, teamBMemberCount] = await Promise.all([
+      adminSupabase
+        .from('tournament_ryder_cup_team_members')
+        .select('id', { count: 'exact', head: true })
+        .eq('ryder_cup_team_id', teamAId),
+      adminSupabase
+        .from('tournament_ryder_cup_team_members')
+        .select('id', { count: 'exact', head: true })
+        .eq('ryder_cup_team_id', teamBId),
+    ])
+
+    if (teamAMemberCount.error) throw teamAMemberCount.error
+    if (teamBMemberCount.error) throw teamBMemberCount.error
+    if ((teamAMemberCount.count ?? 0) < 1 || (teamBMemberCount.count ?? 0) < 1) {
+      throw new Error('Add players to Team A and Team B before creating Singles matches.')
+    }
+
+    if (!playerAId || !playerBId) throw new Error('Choose one Team A player and one Team B player.')
+    if (playerAId === playerBId) throw new Error('Choose two different players.')
 
     const [playerA, playerB] = await Promise.all([
       loadActiveTournamentPlayerForCompetition(adminSupabase, tournament.id, playerAId),
       loadActiveTournamentPlayerForCompetition(adminSupabase, tournament.id, playerBId),
+      loadRyderCupTeamMembership(adminSupabase, teamAId, playerAId, 'Team A'),
+      loadRyderCupTeamMembership(adminSupabase, teamBId, playerBId, 'Team B'),
     ])
 
     const scoringMode = normalizeMatchPlayScoringMode(scoringModeRaw)
@@ -3605,21 +3693,8 @@ export async function createRyderCupSinglesMatchAction(formData: FormData) {
       throw new Error('Ryder Cup Singles needs playing handicaps before net scoring can be calculated.')
     }
 
-    const existingRyderMatch = await adminSupabase
-      .from('tournament_ryder_cup_matches')
-      .select('id')
-      .eq('session_id', sessionId)
-      .eq('team_a_player_id', playerA.id)
-      .eq('team_b_player_id', playerB.id)
-      .maybeSingle()
-
-    if (existingRyderMatch.error && !String(existingRyderMatch.error.message ?? '').toLowerCase().includes('column')) {
-      throw new Error(existingRyderMatch.error.message)
-    }
-    if (existingRyderMatch.data?.id) throw new Error('This Ryder Cup Singles match already exists in the selected session.')
-
     const existingTournamentMatch = await findExistingOwnedSinglesMatch(adminSupabase, tournament.id, playerA.id, playerB.id)
-    let tournamentMatchId = existingTournamentMatch?.id ?? null
+    tournamentMatchId = existingTournamentMatch?.id ?? null
 
     if (!tournamentMatchId) {
       const insertRes = await insertTournamentMatchRowsWithSchemaFallback(
@@ -3649,6 +3724,16 @@ export async function createRyderCupSinglesMatchAction(formData: FormData) {
 
     if (!tournamentMatchId) throw new Error('Singles match could not be confirmed after saving.')
 
+    const existingRyderMatch = await adminSupabase
+      .from('tournament_ryder_cup_matches')
+      .select('id')
+      .eq('session_id', sessionId)
+      .eq('tournament_match_id', tournamentMatchId)
+      .maybeSingle()
+
+    if (existingRyderMatch.error) throw new Error(existingRyderMatch.error.message)
+    if (existingRyderMatch.data?.id) throw new Error('This Ryder Cup Singles match already exists in the selected session.')
+
     const { count, error: countError } = await adminSupabase
       .from('tournament_ryder_cup_matches')
       .select('id', { count: 'exact', head: true })
@@ -3660,30 +3745,34 @@ export async function createRyderCupSinglesMatchAction(formData: FormData) {
       adminSupabase,
       'tournament_ryder_cup_matches',
       [{
-        tournament_id: tournament.id,
-        event_id: eventId,
+        ryder_cup_event_id: eventId,
         session_id: sessionId,
         tournament_match_id: tournamentMatchId,
         match_format: 'singles',
         status: 'scheduled',
         team_a_id: teamAId,
         team_b_id: teamBId,
-        team_a_player_id: playerA.id,
-        team_b_player_id: playerB.id,
-        team_a_player_1_id: playerA.id,
-        team_b_player_1_id: playerB.id,
         team_a_points: 0,
         team_b_points: 0,
-        match_order: (count ?? 0) + 1,
         display_order: (count ?? 0) + 1,
-        sort_order: (count ?? 0) + 1,
         created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
       }],
     )
 
     await revalidateTournamentAdminPaths(tournament.id)
   } catch (error) {
+    console.error('[admin-ryder-cup-singles-match-create]', {
+      tournamentId,
+      eventId,
+      sessionId,
+      teamAId,
+      teamBId,
+      teamAPlayerId: playerAId,
+      teamBPlayerId: playerBId,
+      tournamentMatchId,
+      underlyingSupabaseErrorMessage: getRawErrorMessage(error, 'Ryder Cup Singles match creation failed.'),
+      error: getRawErrorMessage(error, 'Ryder Cup Singles match creation failed.'),
+    })
     if (tournamentId) redirectToTournamentResult(tournamentId, view, 'error', getErrorMessage(error))
     throw error
   }

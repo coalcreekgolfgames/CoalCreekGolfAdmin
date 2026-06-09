@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { isRedirectError } from 'next/dist/client/components/redirect-error'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { getFriendlyAdminErrorMessage } from '@/lib/admin/errors'
 
 type EventTemplate =
@@ -24,6 +25,7 @@ type StartMode = 'sequential' | 'shotgun_start'
 type ScoringFormat = 'stroke_play' | 'stableford'
 type StablefordMode = 'standard' | 'net' | 'modified'
 type StablefordModifiedPreset = 'club_default'
+type TournamentMode = 'standard' | 'ryder_cup'
 
 type BuilderTeam = {
   id: string
@@ -63,6 +65,18 @@ const DEFAULT_TOURNAMENT_COURSE = 'Coal Creek Golf Resort'
 const STABLEFORD_7_DAY_SPECIAL_HOLE_RULES: SpecialHoleRuleDraft[] = [
   { holeNumber: 6, mustHoleOut: true, trackStrokeTally: true },
 ]
+
+function extractMissingColumnFromSupabaseError(error: unknown) {
+  const message = error instanceof Error
+    ? error.message
+    : error && typeof error === 'object' && 'message' in error
+      ? String((error as any).message)
+      : ''
+  const match = message.toLowerCase().match(/column\s+([a-z0-9_\."]+)\s+does not exist|could not find the '([a-z0-9_]+)' column/)
+  const column = match?.[1] ?? match?.[2]
+  if (!column) return null
+  return column.replace(/^[a-z0-9_]+\./, '').replaceAll('"', '')
+}
 
 function randomInviteCode() {
   return Math.random().toString(36).slice(2, 8).toUpperCase()
@@ -232,6 +246,81 @@ async function upsertBirdiePotAddOn(
   if (error) throw new Error(error.message || 'Failed to save Birdie Pot add-on.')
 }
 
+async function insertRowsWithSchemaFallback(
+  supabase: ReturnType<typeof createAdminClient>,
+  table: string,
+  inputRows: Array<Record<string, any>>,
+  options?: {
+    selectClause?: string
+    single?: boolean
+  },
+) {
+  let rows = inputRows.map((row) => ({ ...row }))
+
+  while (true) {
+    let query: any = supabase.from(table).insert(rows)
+
+    if (options?.selectClause) {
+      query = query.select(options.selectClause)
+      if (options.single) query = query.single()
+    }
+
+    const result = await query
+    const error = (result as any).error ?? null
+    if (!error) return (result as any).data ?? null
+
+    const missingColumn = extractMissingColumnFromSupabaseError(error)
+    if (!missingColumn || !rows.some((row) => Object.prototype.hasOwnProperty.call(row, missingColumn))) {
+      throw new Error(error.message || `Failed to insert ${table}.`)
+    }
+
+    rows = rows.map((row) => {
+      const next = { ...row }
+      delete next[missingColumn]
+      return next
+    })
+  }
+}
+
+async function createRyderCupFoundation(tournamentId: string) {
+  const adminSupabase = createAdminClient()
+  const now = new Date().toISOString()
+
+  const event = await insertRowsWithSchemaFallback(
+    adminSupabase,
+    'tournament_ryder_cup_events',
+    [{
+      tournament_id: tournamentId,
+      name: 'Ryder Cup',
+      created_at: now,
+      updated_at: now,
+    }],
+    { selectClause: '*', single: true },
+  )
+
+  const eventId = (event as any)?.id
+  if (!eventId) throw new Error('Ryder Cup event could not be confirmed after tournament creation.')
+
+  await insertRowsWithSchemaFallback(
+    adminSupabase,
+    'tournament_ryder_cup_teams',
+    [
+      {
+        ryder_cup_event_id: eventId,
+        name: 'Team A',
+        display_order: 1,
+        created_at: now,
+      },
+      {
+        ryder_cup_event_id: eventId,
+        name: 'Team B',
+        display_order: 2,
+        created_at: now,
+      },
+    ],
+  )
+}
+
 export async function createTournamentAction(formData: FormData) {
   try {
     const supabase = await createClient()
@@ -257,6 +346,7 @@ export async function createTournamentAction(formData: FormData) {
     const endDate = getString(formData, 'end_date')
     const inviteCode = getString(formData, 'invite_code') || randomInviteCode()
     const status = getString(formData, 'status') || 'active'
+    const tournamentMode = (getString(formData, 'tournament_mode') || 'standard') as TournamentMode
     const eventTemplate = (getString(formData, 'event_template') || 'standard_tournament') as EventTemplate
     const eventCategory = normalizeEventCategory(
       eventTemplate,
@@ -297,6 +387,7 @@ export async function createTournamentAction(formData: FormData) {
     const builderTeams = parseBuilderJson<BuilderTeam[]>(getString(formData, 'builder_teams'), [])
     const builderPairings = parseBuilderJson<BuilderPairing[]>(getString(formData, 'builder_pairings'), [])
     const specialHoleRules = parseBuilderJson<SpecialHoleRuleDraft[]>(getString(formData, 'special_hole_rules'), [])
+    const isRyderCup = tournamentMode === 'ryder_cup'
 
     if (!name) throw new Error('Tournament name is required.')
     if (!startDate) throw new Error('Start date is required.')
@@ -305,6 +396,7 @@ export async function createTournamentAction(formData: FormData) {
       throw new Error('End date must be the same as or after the start date.')
     }
     if (!EVENT_TEMPLATES.includes(eventTemplate)) throw new Error('Invalid event template.')
+    if (!['standard', 'ryder_cup'].includes(tournamentMode)) throw new Error('Invalid tournament mode.')
     if (!START_MODES.includes(startMode)) throw new Error('Invalid start mode.')
     if (!SCORING_FORMATS.includes(scoringFormat)) throw new Error('Invalid scoring format.')
     if (!['individual_stroke_play', 'scramble', 'ironman_team_scramble', 'singles_match_play', 'match_play_bracket'].includes(formatType)) {
@@ -359,11 +451,11 @@ export async function createTournamentAction(formData: FormData) {
       throw new Error('Pairing starting holes must be between 1 and 18.')
     }
 
-    if (formatType === 'scramble' && normalizedTeams.length === 0) {
+    if (!isRyderCup && formatType === 'scramble' && normalizedTeams.length === 0) {
       throw new Error('Scramble tournaments need at least one team in Team Setup.')
     }
 
-    if (formatType === 'ironman_team_scramble') {
+    if (!isRyderCup && formatType === 'ironman_team_scramble') {
       if (normalizedTeams.length < 2) {
         throw new Error('Ironman tournaments need at least two teams in Team Setup.')
       }
@@ -451,10 +543,17 @@ export async function createTournamentAction(formData: FormData) {
     }
 
     await replaceTournamentSpecialHoleRules(supabase, tournament.id, normalizedSpecialHoleRules)
-    await upsertBirdiePotAddOn(supabase, tournament.id, {
-      enabled: birdiePotEnabled,
-      buyInAmount: birdiePotEnabled ? birdiePotAmount : null,
-    })
+
+    if (birdiePotEnabled) {
+      await upsertBirdiePotAddOn(supabase, tournament.id, {
+        enabled: true,
+        buyInAmount: birdiePotAmount,
+      })
+    }
+
+    if (isRyderCup) {
+      await createRyderCupFoundation(tournament.id)
+    }
 
     console.info('[tournament-create-result]', {
       id: tournament.id,
@@ -469,6 +568,9 @@ export async function createTournamentAction(formData: FormData) {
     revalidatePath('/dashboard')
     revalidatePath('/tournaments')
     revalidatePath('/tournaments/calendar')
+    if (isRyderCup) {
+      redirect(`/tournaments/${tournament.id}?view=ryder-cup&notice=${encodeURIComponent('Ryder Cup tournament created.')}`)
+    }
     redirect('/tournaments?notice=Tournament created.')
   } catch (error) {
     if (isRedirectError(error)) throw error

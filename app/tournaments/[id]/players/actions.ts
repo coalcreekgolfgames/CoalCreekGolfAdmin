@@ -174,6 +174,10 @@ async function addOrReactivateTournamentPlayer(
     .maybeSingle()
 
   if (existing) {
+    if (existing.is_active) {
+      throw new Error('That player is already in this tournament.')
+    }
+
     const { error } = await supabase
       .from('tournament_players')
       .update({ is_active: true })
@@ -272,8 +276,11 @@ export async function addPlayerToTournamentAction(formData: FormData) {
   const { supabase, user } = await requireAdminUser()
   const userId = clean(formData.get('user_id'))
 
-  if (!tournamentId || !userId) {
-    throw new Error('Tournament and player are required.')
+  if (!tournamentId) {
+    throw new Error('Tournament is required.')
+  }
+  if (!userId) {
+    throw new Error('Please choose a player first.')
   }
 
   await verifyTournamentOwnership(supabase, tournamentId, user.id)
